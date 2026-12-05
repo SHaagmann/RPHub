@@ -208,7 +208,7 @@ function handleForm(f){if(window.RPDeskPages.map?.handleSubmit(f))return;const k
   const firstName=val(f,'firstName'),lastName=val(f,'lastName'),bloodType=val(f,'bloodType');
   if(!firstName||!lastName||!['','A+','A-','B+','B-','AB+','AB-','0+','0-'].includes(bloodType)){toast('Bitte Namen und eine gültige Blutgruppe angeben.',true);return}
   const patient=f.dataset.id?collectionItem('medics',f.dataset.id):null;if(f.dataset.id&&!patient)return;
-  const fields={firstName,lastName,privateSince:val(f,'privateSince'),birthday:val(f,'birthday'),bloodType,allergies:val(f,'allergies'),notes:val(f,'notes'),marked:new FormData(f).has('marked')};
+  const fields={firstName,lastName,privateSince:val(f,'privateSince'),birthday:val(f,'birthday'),nextCheckup:val(f,'nextCheckup'),bloodType,allergies:val(f,'allergies'),notes:val(f,'notes'),marked:new FormData(f).has('marked')};
   if(patient)Object.assign(patient,fields);else db.medics.push({id:uid('medic'),charId:currentChar,...fields});
   ui.editMedic=null;saveAndRender('Patient gespeichert.');break
  }
