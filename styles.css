@@ -131,6 +131,7 @@ a{color:var(--accent)}
 .field label,.field-label{font-size:11px;color:#afbed1;font-weight:680}
 .field input,.field textarea,.search-field{background:var(--input-bg);border:1px solid var(--border);color:var(--text);border-radius:9px;padding:10px 11px;outline:none;min-width:0;width:100%;font-size:13px}
 .field select,.control{background-color:var(--input-bg);border:1px solid var(--border);color:var(--text);border-radius:9px;padding:10px 34px 10px 11px;outline:none;min-width:0;width:100%;font-size:13px}
+.field-static{padding:10px 11px;color:var(--text);font-size:13px}
 .field textarea{resize:vertical;min-height:78px;line-height:1.6}
 .field input:focus,.field textarea:focus,.field select:focus,.control:focus,.search-field:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-dim)}
 .field input::placeholder,.field textarea::placeholder,.search-field::placeholder{color:#60728b}
@@ -243,6 +244,7 @@ to{opacity:1;transform:translateY(0)}
 .mt-18{margin-top:18px}
 .mb-12{margin-bottom:12px}
 .mb-18{margin-bottom:18px}
+.summons-template{margin:17px 0}
 .flex-between{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .button-link{background:none;border:none;color:var(--accent);padding:0;font-size:12px;font-weight:650}
 .nowrap{white-space:nowrap}

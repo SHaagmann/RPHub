@@ -2,9 +2,9 @@
 'use strict';
 const {CATEGORIES,TITLES,ICONS,ico,$,esc,id,today,datetimeLocal,formatDate,fmtMoney,empty,field,textareaField,btn,head,uid,THEME_PRESETS,hexToRgb,rgbToHex,mixColors,applyTheme,compressImage,defaultSnippetsForChar,defaultData,REQUIRED_COLLECTIONS,OPTIONAL_COLLECTIONS,validImport,normalizeData,load,db,ui,persist,toast,char,scoped,collectionItem,sel,layoutBoardImages,openImageViewer,updateImageViewer,changeImageZoom,copyText,fallbackCopy,download,dataField,status,val,headlinePanel,listPane,renderDateTimeMeta,badge,replaceData}=window.RPDesk;
 const {toolVisible}=window.RPDesk;
-const pageModules=Object.assign({},window.RPDeskPages.dashboard,window.RPDeskPages.changelog,window.RPDeskPages.investigations,window.RPDeskPages.workspace,window.RPDeskPages.leisure,window.RPDeskPages.records,window.RPDeskPages.map);
-const {APP_VERSION,pageDashboard,pageChangelog,pageCharacters,pageSettings,pageBoard,interviewReport,pageInterviews,evidencePairKey,evidenceResultLabel,evidenceResultKind,parseEvidenceLabReport,evidenceSummaryReport,pageEvidence,leaseCalc,pageLeases,pageNotes,pageTime,pageMinigolf,pageSnippets,pageTimeline,pageTasks,pageInventory,pageFinances,pageMedics,pageCases,pageDeadlines,pageMap,recordReport}=pageModules;
-const pages={dashboard:pageDashboard,changelog:pageChangelog,characters:pageCharacters,settings:pageSettings,cases:pageCases,deadlines:pageDeadlines,map:pageMap,board:pageBoard,interviews:pageInterviews,evidence:pageEvidence,leases:pageLeases,notes:pageNotes,time:pageTime,minigolf:pageMinigolf,snippets:pageSnippets,timeline:pageTimeline,tasks:pageTasks,inventory:pageInventory,finances:pageFinances,medics:pageMedics};
+const pageModules=Object.assign({},window.RPDeskPages.dashboard,window.RPDeskPages.changelog,window.RPDeskPages.investigations,window.RPDeskPages.workspace,window.RPDeskPages.leisure,window.RPDeskPages.records,window.RPDeskPages.summons,window.RPDeskPages.map);
+const {APP_VERSION,pageDashboard,pageChangelog,pageCharacters,pageSettings,pageBoard,interviewReport,pageInterviews,evidencePairKey,evidenceResultLabel,evidenceResultKind,parseEvidenceLabReport,evidenceSummaryReport,pageEvidence,leaseCalc,pageLeases,pageNotes,pageTime,pageMinigolf,pageSnippets,pageTimeline,pageTasks,pageInventory,pageFinances,pageMedics,pageCases,pageDeadlines,pageMap,pageSummons,recordReport}=pageModules;
+const pages={dashboard:pageDashboard,changelog:pageChangelog,characters:pageCharacters,settings:pageSettings,cases:pageCases,deadlines:pageDeadlines,map:pageMap,board:pageBoard,interviews:pageInterviews,evidence:pageEvidence,leases:pageLeases,notes:pageNotes,time:pageTime,minigolf:pageMinigolf,snippets:pageSnippets,timeline:pageTimeline,tasks:pageTasks,inventory:pageInventory,finances:pageFinances,medics:pageMedics,summons:pageSummons};
 function setPage(page){if(!TITLES[page]||!toolVisible(page))return;ui.page=page;$('#sidebar').classList.remove('open');$('#sidebar-backdrop').classList.remove('show');render();window.scrollTo({top:0,behavior:'auto'});}
 function renderNavigation(){let html='';for(const group of CATEGORIES){const items=group.items.filter(([page])=>toolVisible(page));if(!items.length)continue;html+=`<div class="nav-group"><div class="nav-group-label">${esc(group.heading)}</div>`;for(const [p,title,icon] of items)html+=`<button class="nav-item ${ui.page===p?'active':''}" data-nav="${p}" ${ui.page===p?'aria-current="page"':''}>${ico(icon)}<span>${esc(title)}</span></button>`;html+='</div>'; }$('#navigation').innerHTML=html;}
 function render(){
@@ -327,6 +327,15 @@ function handleForm(f){if(window.RPDeskPages.map?.handleSubmit(f))return;const k
   break
  }
  case 'golf-create': {if(!currentChar)return;const course=val(f,'course'),names=[...new Set(val(f,'players').split(',').map(name=>name.trim()).filter(Boolean))];if(!course||!names.length){toast('Bitte einen Platz und mindestens einen Namen angeben.',true);return}const requestedHoles=Number(val(f,'holes')),holes=[9,12,18].includes(requestedHoles)?requestedHoles:12;const round={id:uid('golf'),charId:currentChar,course,createdAt:datetimeLocal(),holes:Array.from({length:holes},()=>({par:2})),players:names.map(name=>({id:uid('player'),name,scores:Array(holes).fill(null)}))};db.minigolf.push(round);ui.selection.minigolf=round.id;saveAndRender('Minigolf-Runde angelegt.');break}
+ case 'summons-create': {
+  if(!currentChar)return;
+  const personName=val(f,'personName');if(!personName){toast('Bitte einen Namen angeben.',true);return}
+  const summons={id:uid('summons'),charId:currentChar,personName,department:val(f,'department')||'lspd',type:val(f,'type')||'suspect',caseNumber:val(f,'caseNumber')||'',date:val(f,'date')||'',time:val(f,'time')||'',role:val(f,'role')||'Zeuge',detective:val(f,'detective')||char().name,createdAt:new Date().toISOString()};
+  if(!char().summons)char().summons=[];
+  char().summons.push(summons);
+  ui.selection.summons=summons.id;
+  saveAndRender('Vorladung erstellt.');break;
+ }
  }
 }
 function handleAction(el){const action=el.dataset.action, value=el.dataset.value, itemId=el.dataset.id;
@@ -501,6 +510,22 @@ function handleAction(el){const action=el.dataset.action, value=el.dataset.value
  }
  if(action==='edit-timeline'){ui.editTimeline=ui.editTimeline===itemId?null:itemId;render();return}
  if(action==='task-filter'){ui.taskFilter=value;render();return}
+ if(action==='summons-copy'){
+  const summons=char()?.summons?.find(s=>s.id===itemId);if(!summons)return;
+  const text=window.RPDeskPages.summons.generateTemplate(`${summons.department}_${summons.type}`,summons);
+  copyText(text);return;
+ }
+ if(action==='summons-download'){
+  const summons=char()?.summons?.find(s=>s.id===itemId);if(!summons)return;
+  const text=window.RPDeskPages.summons.generateTemplate(`${summons.department}_${summons.type}`,summons);
+  download(`Vorladung-${summons.personName.replace(/[^a-z0-9_-]/gi,'-')}-${today()}.txt`,text,'text/plain');return;
+ }
+ if(action==='summons-delete'){
+  const summons=char()?.summons?.find(s=>s.id===itemId);if(!summons||!confirm(`Vorladung für "${summons.personName}" löschen?`))return;
+  char().summons=char().summons.filter(s=>s.id!==itemId);
+  delete ui.selection.summons;
+  saveAndRender('Vorladung gelöscht.');return;
+ }
  const toCollection={'delete-interview':'interviews','delete-lease':'leases','delete-note':'notes','delete-snippet':'snippets','delete-timeline':'timeline','delete-task':'tasks','delete-inventory':'inventory','delete-finance':'finances'};
  if(toCollection[action]){removeItem(toCollection[action],itemId||sel(toCollection[action])?.id);return}
 }
@@ -517,6 +542,7 @@ document.addEventListener('click',e=>{
   const x=$('[data-form="location-save"] [name="x"]'),y=$('[data-form="location-save"] [name="y"]');if(x)x.value=ui.pendingMapPosition.x;if(y)y.value=ui.pendingMapPosition.y;ui.mapAddMode=false;map.classList.remove('map-add-mode');$('[data-form="location-save"] [name="name"]')?.focus();return
  }
  const nav=e.target.closest?.('[data-nav]');if(nav){setPage(nav.dataset.nav);return}
+ const selectSummons=e.target.closest?.('[data-select-summons]');if(selectSummons){ui.selection.summons=selectSummons.dataset.selectSummons;render();return}
  const select=e.target.closest?.('[data-select]');if(select){ui.selection[select.dataset.select]=select.dataset.id;render();return}
  const a=e.target.closest?.('[data-action]');if(a){handleAction(a);return}
  if(e.target.id==='global-search-dialog')e.target.close();

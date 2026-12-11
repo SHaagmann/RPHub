@@ -7,7 +7,7 @@ const SCHEMA_VERSION = 4;
 const ENTITY_TYPES = ['case','person','vehicle','organization','evidence','note','task','deadline','location','event','board'];
 const CATEGORIES = [
   {heading:'ALLGEMEIN',items:[['dashboard','Übersicht','home'],['characters','Charaktere','users'],['settings','Tool-Einstellungen','check'],['changelog','Changelog','file']]},
-  {heading:'PD-HUB',items:[['cases','Ermittlungsakten','file'],['directory','Personen & Fahrzeuge','users'],['deadlines','Fristen','calendar'],['map','RP-Karte','pin'],['board','Ermittlungs-Pinnwand','network'],['interviews','Vernehmungen','file'],['evidence','Evidence-Vergleich','search'],['timeline','Einsatz-Timeline','calendar'],['snippets','Beschlussvorlagen','copy']]},
+  {heading:'PD-HUB',items:[['cases','Ermittlungsakten','file'],['directory','Personen & Fahrzeuge','users'],['deadlines','Fristen','calendar'],['map','RP-Karte','pin'],['board','Ermittlungs-Pinnwand','network'],['interviews','Vernehmungen','file'],['evidence','Evidence-Vergleich','search'],['timeline','Einsatz-Timeline','calendar'],['snippets','Beschlussvorlagen','copy'],['summons','Vorladungen','file']]},
   {heading:'MEDIC-HUB',items:[['medics','Patientenliste','medical']]},
   {heading:'FREIZEIT',items:[['inventory','Lager & Rechner','wallet'],['finances','Einnahmen & Ausgaben','wallet'],['minigolf','Minigolf-Tracking','flag']]},
   {heading:'ORGANISATION & TOOLS',items:[['tasks','Aufgaben','check'],['notes','Notizen','note'],['leases','Leasing & Raten','wallet'],['time','Zeitrechner','clock']]}
@@ -15,7 +15,7 @@ const CATEGORIES = [
 const TITLES = Object.fromEntries(CATEGORIES.flatMap(g=>g.items.map(([id,title])=>[id,title])));
 const ROLE_PRESETS = {
  all:{label:'Alle Tools',tools:null},
- police:{label:'Polizei',tools:['cases','directory','deadlines','map','board','interviews','evidence','timeline','snippets','tasks','notes','time']},
+ police:{label:'Polizei',tools:['cases','directory','deadlines','map','board','interviews','evidence','timeline','snippets','summons','tasks','notes','time']},
  medic:{label:'Medic',tools:['medics','map','tasks','notes','time']},
  mechanic:{label:'Mechaniker',tools:['inventory','finances','leases','tasks','notes','time']},
  civilian:{label:'Zivilist',tools:['inventory','finances','minigolf','leases','tasks','notes','time']}
