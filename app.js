@@ -328,13 +328,8 @@ function handleForm(f){if(window.RPDeskPages.map?.handleSubmit(f))return;const k
  }
  case 'golf-create': {if(!currentChar)return;const course=val(f,'course'),names=[...new Set(val(f,'players').split(',').map(name=>name.trim()).filter(Boolean))];if(!course||!names.length){toast('Bitte einen Platz und mindestens einen Namen angeben.',true);return}const requestedHoles=Number(val(f,'holes')),holes=[9,12,18].includes(requestedHoles)?requestedHoles:12;const round={id:uid('golf'),charId:currentChar,course,createdAt:datetimeLocal(),holes:Array.from({length:holes},()=>({par:2})),players:names.map(name=>({id:uid('player'),name,scores:Array(holes).fill(null)}))};db.minigolf.push(round);ui.selection.minigolf=round.id;saveAndRender('Minigolf-Runde angelegt.');break}
  case 'summons-create': {
-  if(!currentChar)return;
-  const personName=val(f,'personName');if(!personName){toast('Bitte einen Namen angeben.',true);return}
-  const summons={id:uid('summons'),charId:currentChar,personName,department:val(f,'department')||'lspd',type:val(f,'type')||'suspect',caseNumber:val(f,'caseNumber')||'',date:val(f,'date')||'',time:val(f,'time')||'',role:val(f,'role')||'Zeuge',detective:val(f,'detective')||char().name,createdAt:new Date().toISOString()};
-  if(!char().summons)char().summons=[];
-  char().summons.push(summons);
-  ui.selection.summons=summons.id;
-  saveAndRender('Vorladung erstellt.');break;
+  ui.summonsDraft={personName:val(f,'personName'),department:val(f,'department')||'lspd',type:val(f,'type')||'suspect',caseNumber:val(f,'caseNumber')||'',date:val(f,'date')||'',time:val(f,'time')||'',role:val(f,'role')||'Zeuge',detective:val(f,'detective')||char()?.name||''};
+  render();break;
  }
  }
 }
@@ -511,20 +506,18 @@ function handleAction(el){const action=el.dataset.action, value=el.dataset.value
  if(action==='edit-timeline'){ui.editTimeline=ui.editTimeline===itemId?null:itemId;render();return}
  if(action==='task-filter'){ui.taskFilter=value;render();return}
  if(action==='summons-copy'){
-  const summons=char()?.summons?.find(s=>s.id===itemId);if(!summons)return;
-  const text=window.RPDeskPages.summons.generateTemplate(`${summons.department}_${summons.type}`,summons);
+  const data=ui.summonsDraft;if(!data||!data.personName)return;
+  const text=window.RPDeskPages.summons.generateTemplate(`${data.department}_${data.type}`,data);
   copyText(text);return;
  }
  if(action==='summons-download'){
-  const summons=char()?.summons?.find(s=>s.id===itemId);if(!summons)return;
-  const text=window.RPDeskPages.summons.generateTemplate(`${summons.department}_${summons.type}`,summons);
-  download(`Vorladung-${summons.personName.replace(/[^a-z0-9_-]/gi,'-')}-${today()}.txt`,text,'text/plain');return;
+  const data=ui.summonsDraft;if(!data||!data.personName)return;
+  const text=window.RPDeskPages.summons.generateTemplate(`${data.department}_${data.type}`,data);
+  download(`Vorladung-${data.personName.replace(/[^a-z0-9_-]/gi,'-')}-${today()}.txt`,text,'text/plain');return;
  }
- if(action==='summons-delete'){
-  const summons=char()?.summons?.find(s=>s.id===itemId);if(!summons||!confirm(`Vorladung für "${summons.personName}" löschen?`))return;
-  char().summons=char().summons.filter(s=>s.id!==itemId);
-  delete ui.selection.summons;
-  saveAndRender('Vorladung gelöscht.');return;
+ if(action==='summons-clear'){
+  ui.summonsDraft=null;
+  render();return;
  }
  const toCollection={'delete-interview':'interviews','delete-lease':'leases','delete-note':'notes','delete-snippet':'snippets','delete-timeline':'timeline','delete-task':'tasks','delete-inventory':'inventory','delete-finance':'finances'};
  if(toCollection[action]){removeItem(toCollection[action],itemId||sel(toCollection[action])?.id);return}
@@ -542,7 +535,6 @@ document.addEventListener('click',e=>{
   const x=$('[data-form="location-save"] [name="x"]'),y=$('[data-form="location-save"] [name="y"]');if(x)x.value=ui.pendingMapPosition.x;if(y)y.value=ui.pendingMapPosition.y;ui.mapAddMode=false;map.classList.remove('map-add-mode');$('[data-form="location-save"] [name="name"]')?.focus();return
  }
  const nav=e.target.closest?.('[data-nav]');if(nav){setPage(nav.dataset.nav);return}
- const selectSummons=e.target.closest?.('[data-select-summons]');if(selectSummons){ui.selection.summons=selectSummons.dataset.selectSummons;render();return}
  const select=e.target.closest?.('[data-select]');if(select){ui.selection[select.dataset.select]=select.dataset.id;render();return}
  const a=e.target.closest?.('[data-action]');if(a){handleAction(a);return}
  if(e.target.id==='global-search-dialog')e.target.close();
@@ -602,6 +594,11 @@ function autosave(t){
 }
 document.addEventListener('input',e=>{const t=e.target;
  if(window.RPDeskPages.map?.handleInput(e))return;
+ if(t.matches('[data-summons-field]')){
+  if(!ui.summonsDraft)ui.summonsDraft={};
+  ui.summonsDraft[t.dataset.summonsField]=t.value;
+  render();return;
+ }
  if(t.matches('.color-native-input')){
   const wrap = t.closest('.color-input-wrap');
   if(wrap){
@@ -629,6 +626,11 @@ document.addEventListener('input',e=>{const t=e.target;
 });
 document.addEventListener('change',async e=>{const t=e.target;
  if(window.RPDeskPages.map?.handleChange(e))return;
+ if(t.matches('[data-summons-field]')){
+  if(!ui.summonsDraft)ui.summonsDraft={};
+  ui.summonsDraft[t.dataset.summonsField]=t.value;
+  render();return;
+ }
  if(t.matches('[data-role-preset]')){const preview=t.closest('form')?.querySelector('[data-role-preview]');if(preview)preview.textContent=`Sichtbar: ${window.RPDesk.roleTools(t.value).map(([,title])=>title).join(', ')}`;return}
  if(t.matches('[data-evidence-weapon]')){
   const item=collectionItem('evidence',t.dataset.evidenceWeapon),weapon=db.weapons.find(entry=>entry.id===t.value&&entry.charId===char()?.id);
