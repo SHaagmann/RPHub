@@ -1,6 +1,6 @@
 # RP Desk – lokale Rollenspiel-Toolbox
 
-Statische Website ohne Build-Schritt, Backend, externe Bibliotheken oder Tracking. Alle Einträge werden im **localStorage** des jeweiligen Browsers gespeichert.
+Statische Website ohne Build-Schritt, Backend, externe Bibliotheken oder Tracking. Eigene Einträge liegen im **localStorage** des jeweiligen Browsers. Die optionale StateV-Anbindung hält abgerufene Daten nur im Arbeitsspeicher.
 
 ## Enthaltene Module
 
@@ -12,6 +12,7 @@ Statische Website ohne Build-Schritt, Backend, externe Bibliotheken oder Trackin
 - Notizblock, Zeitrechner, Textbausteine mit Platzhaltern
 - Einsatz-Timeline, Aufgabenverwaltung, Charakter-Dashboard
 - Navigationsbereiche für PD-Hub, Freizeit und gemeinsame Werkzeuge; Tool-Sichtbarkeit pro Charakter einstellbar
+- StateV für eigene Firmen und Immobilien mit Lagerplanung, Einkaufsliste, Produktionsrezepten und Kartenpositionen
 - Lagerbestand mit Mengen, Stückpreisen und Gesamtwert sowie ein separater Kostenrechner
 - Einnahmen und Ausgaben mit Saldo und bearbeitbarer Buchungshistorie
 - Medic-Patientenliste mit Privatpatienten-Datum, Blutgruppe, Allergien, Notizen, Markierung und heutigen Geburtstagen
@@ -34,11 +35,42 @@ Unter **Werkzeuge → RP-Karte** findest du die Suche nach PLZ und Straßennamen
 
 Unter der Karte kannst du eigene Marker-Kategorien mit Namen, Farbe und Symbol anlegen. Farben und Symbole lassen sich in den Karteneinstellungen ändern. Marker gelten standardmäßig dauerhaft. Alternativ kannst du 15 Minuten, 1 Stunde, 6 Stunden oder 24 Stunden auswählen. Nach Ablauf entfernt die App den Marker und seine Verknüpfungen, auch beim nächsten Start nach einer Pause. Verknüpfte Datensätze bleiben erhalten. Die Ablaufzeit eines temporären Markers bleibt beim Bearbeiten und im Backup erhalten.
 
+Beim Zoomen zeichnet die RP-Karte das Bild in der gewünschten Größe. Ohne eigenes Limit kannst du bis auf 12× vergrößern. Die Detailtiefe ist durch das Kartenbild mit 6144 × 9216 Pixeln begrenzt. Die App merkt sich den letzten Ausschnitt beim Verschieben und Zoomen ohne Bestätigungsmeldung. Kleine Bewegungen beim Klicken bleiben folgenlos.
+
+## StateV für eigene Firmen und Immobilien
+
+Unter **Werkzeuge → StateV** kannst du eigene Firmen und Immobilien abrufen. Eine Anstellung oder eine gemietete Wohnung reicht laut [StateV-Dokumentation](https://api.statev.de/) nicht aus. Falls der Menüpunkt fehlt, kannst du ihn in den Tool-Einstellungen des Charakters aktivieren.
+
+1. Erstelle in den Einstellungen der VNET-Browserversion einen [API-Key](https://api.statev.de/getting-started/authentication/) mit den benötigten [Berechtigungen](https://api.statev.de/getting-started/scopes/). Ein API-Secret ist nicht erforderlich.
+2. Wähle im RP Desk den richtigen Charakter und markiere „Firmen“, „Immobilien“ oder beides. Gib den Key ausschließlich ins Schlüsselfeld ein und lade die Übersicht.
+3. Öffne eine Firma oder Immobilie. Lade die gewünschten Daten einzeln und beachte den angezeigten Zeitpunkt. Es gibt keine automatische Aktualisierung. Bei einem fehlgeschlagenen Abruf kennzeichnet der RP Desk ältere Daten oder lässt die betroffenen Summen offen.
+
+| Bereich | Benötigte Berechtigungen |
+| --- | --- |
+| [Eigene Firmen](https://api.statev.de/reference/factory/) | `factory`, für Adresse, Typ und Öffnungsstatus zusätzlich `factory.details` |
+| Lager und Maschinenlager | `factory` und `factory.inventory` |
+| Theke bei unterstützten Firmen | `factory` und `factory.counter` |
+| Eigene An- und Verkaufsangebote | `factory` und `market` |
+| StateV-Rezepte | `factory` und `factory.productions` sowie StateV Premium |
+| [Eigene Immobilien](https://api.statev.de/reference/building/) | `building`, für Auslastung, Preis und Garagenplätze zusätzlich `building.details` |
+| Zimmer mit Miete, Einrichtung und Belegung | `building` und `building.rooms` |
+
+**Lager und Einkauf.** Hinterlege Mindestbestände und Einkaufspreise und wähle „Planung speichern“. So erhältst du eine kopierbare Einkaufsliste mit Fehlmengen. Für den Lagerwert muss jeder vorrätige Artikel einen Einkaufspreis haben. Die Theke kannst du beim Abruf einbeziehen. Der manuelle Lagerbestand unter „Freizeit“ bleibt unabhängig.
+
+**Produktion.** Lege ein eigenes Rezept mit den genauen Artikelnamen aus dem Lager an oder lade optional Premium-Rezepte. Wähle die Anzahl der Durchläufe. Der RP Desk berechnet Bedarf, Fehlmengen und mögliche Durchläufe aus Lager und Maschinenlager. Waren auf der Theke zählen für die Produktion nicht mit. Einkaufspreise aus der Lagerplanung liefern die Material- und Zukaufkosten.
+
+**Karte.** Die Adresssuche kennt Straßen, aber keine Hausnummern. Prüfe den Vorschlag oder wähle den Punkt auf der Karte selbst. Erst „Position speichern“ ordnet den Punkt dem Objekt im aktuellen Profil zu.
+
+**Datenschutz.** Nur auf Anforderung sendet der Browser lesende Anfragen direkt an `https://api.statev.de/req/`. Der Schlüssel wird im Authorization-Header übertragen. RP Desk ruft weder Bankdaten noch Mieternamen ab. Jede Verbindung ist an einen Charakter und den aktuellen Tab gebunden. Beim Trennen oder Neuladen verwirft die App den Schlüssel und alle abgerufenen Daten einschließlich der Premium-Rezepte. Sie gelangen weder in den App-Cache noch in Backups.
+
+Gespeicherte Mindestbestände, Einkaufspreise, Artikelnamen, eigene Rezepte und bestätigte Kartenpunkte bleiben mit den zugehörigen Objekt-IDs im lokalen Profil. Vollständige Sicherungen und Charakter-Backups enthalten diese Angaben. Über „Lokale Daten“ auf der StateV-Seite kannst du sie für den aktiven Charakter löschen. Bereits exportierte Sicherungen und in die Zwischenablage kopierte Einkaufslisten bleiben davon unberührt.
+
 ## Quellcode-Aufteilung
 
 - `js/core.js` enthält gemeinsame Hilfsfunktionen, versionierte Migrationen, den lokalen Datenspeicher und Entitäten-/Verknüpfungsdienste.
 - `js/pages/` enthält die Ansichten für Dashboard/Charaktere, Ermittlungen, Akten, Personen, Fristen und Karte sowie bestehende Organisationstools. `map-engine.js` berechnet die affine Koordinatenumrechnung unabhängig von der UI.
 - `js/quick.js` steuert Schnellnotiz und Taschenrechner. `js/pages/addresses.js` enthält die Suchpositionen als Pixelkoordinaten der unveränderten Kartendatei.
+- `js/statev-api.js` steuert den lesenden Zugriff auf StateV. `js/pages/statev.js` verwaltet die Sitzungen pro Charakter und `js/pages/statev-planning.js` berechnet Lager- und Produktionsbedarf.
 - `app.js` verbindet die Seiten mit Navigation, Formularen, Aktionen und Eingabeereignissen.
 - `index.html` lädt die klassischen Skripte in Abhängigkeitsreihenfolge. Die Toolbox bleibt auch direkt über `file://` nutzbar; Service Worker und PWA-Installation benötigen HTTPS oder localhost.
 - `sw.js`, `manifest.webmanifest` und `assets/` enthalten PWA-Konfiguration, App-Symbol und Kartenressource. Die Karte `assets/los-santos-custom.png` (6144 × 9216 Pixel) wird unverändert lokal verwendet und für den Offline-Betrieb mit gecacht; sie ist rund 26 MB groß.
@@ -79,7 +111,7 @@ node scripts/release.js major "Kurze Beschreibung der größeren Überarbeitung"
 
 ## Wo liegen meine Daten?
 
-Sämtliche Inhalte befinden sich ausschließlich im lokalen Speicher des Browsers und werden nicht auf GitHub hochgeladen. **GitHub Pages synchronisiert weder Daten noch Nutzerkonten.** Unterschiedliche Browser, Geräte, Domains oder Browserprofile besitzen getrennte Datensätze. Im Tab **Charaktere** vollständige, charakterbezogene oder ausgewählte Modul-Backups exportieren und auf dem anderen Gerät wiederherstellen.
+Der RP Desk speichert Profile und eigene Einträge lokal im Browser. Die optionale StateV-Verbindung ist oben beschrieben. **GitHub Pages synchronisiert weder Daten noch Nutzerkonten.** Unterschiedliche Browser, Geräte, Domains oder Browserprofile besitzen getrennte Datensätze. Im Tab **Charaktere** vollständige, charakterbezogene oder ausgewählte Modul-Backups exportieren und auf dem anderen Gerät wiederherstellen.
 
 Bei Löschen der Browserdaten, Privatmodus, Browserwechsel oder Speicherbegrenzung können Daten verloren gehen. Daher regelmäßig Backups herunterladen. Beim Import kann der Datenstand ersetzt oder zusammengeführt werden. Keine automatische Synchronisierung. Sensible reale Daten bitte nicht hinterlegen: Website-Code ist öffentlich, lokale Daten sind nur vor gewöhnlichen Besuchern getrennt, aber nicht verschlüsselt.
 
@@ -91,7 +123,7 @@ Der erste reguläre Ratenzeitpunkt ist das Vertrags-Startdatum. Bei einer Wochen
 
 ## Datenschutz und Sicherheit
 
-- Keine externen API-Anfragen, Telemetrie oder Cookies (nur die statischen Webdateien werden vom Host geladen).
+- Die App lädt die statischen Webdateien vom Host. Nur bei manueller Nutzung der StateV-Anbindung stellt sie externe API-Anfragen. Sie verwendet keine Telemetrie oder Cookies.
 - Keine externen Webfonts, CDN-Bibliotheken oder Analytics.
 - Texte werden vor dem Einfügen ins HTML escaped.
 - Export/Import erfolgen lokal im Browser.

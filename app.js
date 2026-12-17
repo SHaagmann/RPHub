@@ -2,9 +2,10 @@
 'use strict';
 const {CATEGORIES,TITLES,ICONS,ico,$,esc,id,today,datetimeLocal,formatDate,fmtMoney,empty,field,textareaField,btn,head,uid,THEME_PRESETS,hexToRgb,rgbToHex,mixColors,applyTheme,compressImage,defaultSnippetsForChar,defaultData,REQUIRED_COLLECTIONS,OPTIONAL_COLLECTIONS,validImport,normalizeData,load,db,ui,persist,scheduleSave,flushSave,toast,char,scoped,collectionItem,sel,layoutBoardImages,openImageViewer,updateImageViewer,changeImageZoom,copyText,fallbackCopy,download,dataField,status,val,headlinePanel,listPane,renderDateTimeMeta,badge,replaceData}=window.RPDesk;
 const {toolVisible}=window.RPDesk;
+const statev=window.RPDeskPages.statev;
 const pageModules=Object.assign({},window.RPDeskPages.dashboard,window.RPDeskPages.changelog,window.RPDeskPages.investigations,window.RPDeskPages.workspace,window.RPDeskPages.leisure,window.RPDeskPages.records,window.RPDeskPages.summons,window.RPDeskPages.map);
 const {APP_VERSION,pageDashboard,pageChangelog,pageCharacters,pageSettings,pageBoard,interviewReport,pageInterviews,evidencePairKey,evidenceResultLabel,evidenceResultKind,parseEvidenceLabReport,evidenceSummaryReport,pageEvidence,leaseCalc,pageLeases,pageNotes,pageTime,pageMinigolf,pageSnippets,pageTimeline,pageTasks,pageInventory,pageFinances,pageMedics,pageCases,pageDeadlines,pageMap,pageSummons,recordReport}=pageModules;
-const pages={dashboard:pageDashboard,changelog:pageChangelog,characters:pageCharacters,settings:pageSettings,cases:pageCases,deadlines:pageDeadlines,map:pageMap,board:pageBoard,interviews:pageInterviews,evidence:pageEvidence,leases:pageLeases,notes:pageNotes,time:pageTime,minigolf:pageMinigolf,snippets:pageSnippets,timeline:pageTimeline,tasks:pageTasks,inventory:pageInventory,finances:pageFinances,medics:pageMedics,summons:pageSummons};
+const pages={statev:statev?.pageStateV,dashboard:pageDashboard,changelog:pageChangelog,characters:pageCharacters,settings:pageSettings,cases:pageCases,deadlines:pageDeadlines,map:pageMap,board:pageBoard,interviews:pageInterviews,evidence:pageEvidence,leases:pageLeases,notes:pageNotes,time:pageTime,minigolf:pageMinigolf,snippets:pageSnippets,timeline:pageTimeline,tasks:pageTasks,inventory:pageInventory,finances:pageFinances,medics:pageMedics,summons:pageSummons};
 function setPage(page){flushSave();if(!TITLES[page]||!toolVisible(page))return;ui.page=page;$('#sidebar').classList.remove('open');$('#sidebar-backdrop').classList.remove('show');render();window.scrollTo({top:0,behavior:'auto'});}
 function renderNavigation(){
  const labels=['Mein Bereich','PD-Hub','Medic-Hub','Freizeit','Werkzeuge'];
@@ -84,6 +85,7 @@ function assignEvidenceWeapons(first,second,parsed,currentChar){
 }
 function removeItem(collection,itemId){const it=collectionItem(collection,itemId);if(!it||!confirm('Eintrag wirklich löschen? Diese Aktion kann nur über ein Backup rückgängig gemacht werden.'))return;db[collection]=db[collection].filter(x=>x.id!==itemId);if(ui.selection[collection]===itemId)delete ui.selection[collection];saveAndRender('Eintrag gelöscht.');}
 function changeCharacter(id){
+ window.RPDeskPages.map?.clearStateVTarget?.();
  flushSave();
  ui.charId=id;
  ui.selection={};
@@ -133,7 +135,11 @@ function exportCharacterBackup(characterId){
 }
 function exportModuleBackup(module){
  const character=char();if(!character)return;
- const backup=defaultData();backup.characters=[character];
+ const backup=defaultData();
+ const profile={...character};
+ delete profile.statevPlans;
+ delete profile.statevLocations;
+ backup.characters=[profile];
  for(const key of [...new Set([...REQUIRED_COLLECTIONS,...OPTIONAL_COLLECTIONS])])if(key!=='characters')backup[key]=key===module&&Array.isArray(db[key])?db[key].filter(item=>item.charId===character.id):[];
  if(module==='evidence')backup.evidenceReports=db.evidenceReports.filter(item=>item.charId===character.id);
  if(module==='evidence')backup.weapons=db.weapons.filter(item=>item.charId===character.id);
@@ -165,6 +171,7 @@ async function completeBackupImport(mode){
  const incoming=ui.pendingBackup;if(!incoming)return;
  try{
   await replaceData(mode==='merge'?mergeBackups(db,incoming):incoming);
+  statev?.disconnectAll();
  }catch(error){
   const alert=$('#backup-error');
   alert.hidden=false;
@@ -177,7 +184,10 @@ async function completeBackupImport(mode){
  render();
  toast(mode==='merge'?'Backup zusammengeführt.':'Backup wiederhergestellt.');
 }
-function handleForm(f){if(window.RPDeskPages.map?.handleSubmit(f))return;const kind=f.dataset.form;if(!kind)return;const currentChar=char()?.id;
+function handleForm(f){
+ if(f.dataset.form?.startsWith('statev-'))return statev?.submit(f);
+ if(window.RPDeskPages.map?.handleSubmit(f))return;
+ const kind=f.dataset.form;if(!kind)return;const currentChar=char()?.id;
  switch(kind){
  case 'relationship-create':createRecordLink(f);break;
  case 'case-create': {
@@ -473,7 +483,7 @@ async function handleAction(el){const action=el.dataset.action, value=el.dataset
  if(action.startsWith('go-')){setPage(action.slice(3));return}
  if(action==='export'){download(`rp-desk-backup-${today()}.json`,JSON.stringify(db,null,2),'application/json');toast('JSON-Backup erstellt.');return}
  if(action==='import'){$('#backup-import').click();return}
- if(action==='clear-data'){if(confirm('Wirklich ALLE RP-Desk-Daten aus diesem Browser löschen? Vorher am besten ein JSON-Backup exportieren.')&&confirm('Letzte Bestätigung: Sämtliche Einträge und Charaktere zurücksetzen?')){try{await replaceData(defaultData());changeCharacter(null);render();toast('Lokaler Datenbestand zurückgesetzt.')}catch(error){toast('Zurücksetzen fehlgeschlagen: '+error.message,true)}}return}
+ if(action==='clear-data'){if(confirm('Wirklich ALLE RP-Desk-Daten aus diesem Browser löschen? Vorher am besten ein JSON-Backup exportieren.')&&confirm('Letzte Bestätigung: Sämtliche Einträge und Charaktere zurücksetzen?')){try{await replaceData(defaultData());statev?.disconnectAll();changeCharacter(null);render();toast('Lokaler Datenbestand zurückgesetzt.')}catch(error){toast('Zurücksetzen fehlgeschlagen: '+error.message,true)}}return}
  if(action==='board-zoom-in'){
   const b=sel('boards');const bw=b?.width||1200, bh=b?.height||650;
   const oldZoom=ui.boardZoom||1, newZoom=Math.min(3,Math.round((oldZoom+0.15)*100)/100);
@@ -496,7 +506,7 @@ async function handleAction(el){const action=el.dataset.action, value=el.dataset
  if(action==='clear-create-node-image'){ui.pendingNodeImage=null;render();return}
  if(action==='remove-node-image'){const b=sel('boards'),n=b?.nodes.find(n=>n.id===itemId);if(n){n.image=null;saveAndRender('Bild entfernt.')}return}
  if(action==='switch-char'){changeCharacter(itemId);render();return}
- if(action==='delete-char'){const c=db.characters.find(c=>c.id===itemId);if(!c||!confirm(`${c.name} und ALLE zugehörigen Einträge endgültig löschen?`))return;db.characters=db.characters.filter(c=>c.id!==itemId);for(const k of [...REQUIRED_COLLECTIONS.filter(k=>k!=='characters'),...OPTIONAL_COLLECTIONS])db[k]=db[k].filter(x=>x.charId!==itemId);const removed=new Set(db.entities.filter(x=>x.charId===itemId).map(x=>x.id));db.entities=db.entities.filter(x=>!removed.has(x.id));db.relationships=db.relationships.filter(x=>!removed.has(x.sourceId)&&!removed.has(x.targetId));changeCharacter(db.characters[0]?.id||null);saveAndRender('Charakter gelöscht.');return}
+ if(action==='delete-char'){const c=db.characters.find(c=>c.id===itemId);if(!c||!confirm(`${c.name} und ALLE zugehörigen Einträge endgültig löschen?`))return;statev?.disconnect(c);db.characters=db.characters.filter(c=>c.id!==itemId);for(const k of [...REQUIRED_COLLECTIONS.filter(k=>k!=='characters'),...OPTIONAL_COLLECTIONS])db[k]=db[k].filter(x=>x.charId!==itemId);const removed=new Set(db.entities.filter(x=>x.charId===itemId).map(x=>x.id));db.entities=db.entities.filter(x=>!removed.has(x.id));db.relationships=db.relationships.filter(x=>!removed.has(x.sourceId)&&!removed.has(x.targetId));changeCharacter(db.characters[0]?.id||null);saveAndRender('Charakter gelöscht.');return}
  if(action==='delete-evidence'){
   const item=collectionItem('evidence',itemId);
   if(!item||!confirm(`Evidence „${item.caseId}“ und zugehörige Vergleiche löschen?`))return;
@@ -582,8 +592,10 @@ async function handleAction(el){const action=el.dataset.action, value=el.dataset
  const toCollection={'delete-interview':'interviews','delete-lease':'leases','delete-note':'notes','delete-snippet':'snippets','delete-timeline':'timeline','delete-task':'tasks','delete-inventory':'inventory','delete-finance':'finances'};
  if(toCollection[action]){removeItem(toCollection[action],itemId||sel(toCollection[action])?.id);return}
 }
-// Einheitliche Interaktionen und Autosave – keine Backend-Requests.
+// StateV-Abrufe sind auf explizite Aktionen im StateV-Modul beschränkt.
 document.addEventListener('click',e=>{
+ const sv=e.target.closest?.('[data-sv-action]');
+ if(sv)return statev?.action(sv,setPage);
  if(window.RPDeskPages.map?.handleClick(e))return;
  const boardImage=e.target.closest?.('#board-svg image');if(boardImage){const node=sel('boards')?.nodes.find(item=>item.id===boardImage.closest('[data-node-id]')?.dataset.nodeId);if(node?.image)openImageViewer(node.image,node.label);return}
  const result=e.target.closest?.('[data-open-entity]');if(result){$('#global-search-dialog')?.close?.();openEntity(result.dataset.openEntity);return}
@@ -653,6 +665,7 @@ function autosave(t){
  }
 }
 document.addEventListener('input',e=>{const t=e.target;
+ if(t.form?.dataset.form==='statev-plans')return statev?.draft(t);
  if(window.RPDeskPages.map?.handleInput(e))return;
  if(t.matches('[data-summons-field]')){
   if(!ui.summonsDraft)ui.summonsDraft={};
@@ -703,6 +716,7 @@ document.addEventListener('change',async e=>{const t=e.target;
   const c=char(),page=t.dataset.toolVisibility;
   if(!c||!CATEGORIES.slice(1).some(group=>group.items.some(([id])=>id===page)))return;
   const hidden=new Set(c.hiddenTools||[]);if(t.checked)hidden.delete(page);else hidden.add(page);
+  if(page==='statev'&&!t.checked)statev?.disconnect(c);
   c.hiddenTools=[...hidden];saveAndRender();return;
  }
  if(t.matches('[data-search-type]')||t.matches('[data-search-character]')){renderGlobalSearch();return}

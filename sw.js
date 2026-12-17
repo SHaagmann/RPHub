@@ -1,5 +1,5 @@
 'use strict';
-const CACHE_NAME = 'rp-desk-static-v2.6-map-tools';
+const CACHE_NAME = 'rp-desk-static-v2.7-statev';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -8,6 +8,9 @@ const SHELL_FILES = [
   './assets/vinewood.webp',
   './js/pages/summons.js',
   './app.js',
+  './js/statev-api.js',
+  './js/pages/statev-planning.js',
+  './js/pages/statev.js',
   './js/quick.js',
   './js/pages/addresses.js',
   './js/core.js',

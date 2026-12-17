@@ -114,18 +114,23 @@ function coordinateText(item){
  const position=imagePosition(item);
  return position?`Bild X ${(position.x*100).toFixed(2)}%, Y ${(position.y*100).toFixed(2)}%`:'Position unbekannt';
 }
+const maxZoom=()=>clamp(Number(mapSettings().maxZoom)||12,2,12);
+const boundedZoom=zoom=>clamp(zoom,clamp(Number(mapSettings().minZoom)||1,0.5,1),maxZoom());
 function mapTransforms(){
- const world=$('[data-map-world]'),stage=$('[data-map-stage]');
- if(!world||!stage)return;
- const settings=mapSettings(),view=mapView();
- let zoom=Number(view.zoom)||1;
- const min=Number(settings.minZoom)||1,max=Number(settings.maxZoom)||6;
- zoom=clamp(zoom,min,max);
- const maxX=Math.max(0,(world.offsetWidth*zoom-stage.clientWidth)/2),maxY=Math.max(0,(world.offsetHeight*zoom-stage.clientHeight)/2);
+ const world=$('[data-map-world]'),stage=$('[data-map-stage]'),frame=$('[data-map-frame]');
+ if(!world||!stage||!frame?.offsetWidth)return;
+ const settings=mapSettings(),view=mapView(),zoom=boundedZoom(Number(view.zoom)||1);
+ // Lay the image out at its displayed size. Scaling a cached GPU layer would
+ // enlarge the small overview raster along with the markers and labels.
+ const width=frame.offsetWidth*zoom,height=frame.offsetHeight*zoom;
+ const maxX=Math.max(0,(width-stage.clientWidth)/2),maxY=Math.max(0,(height-stage.clientHeight)/2);
  let panX=Number(view.panX)||0,panY=Number(view.panY)||0;
  if(settings.boundaries!==false){panX=clamp(panX,-maxX,maxX);panY=clamp(panY,-maxY,maxY)}
- world.style.transform=`translate(-50%,-50%) translate(${panX}px,${panY}px) scale(${zoom})`;
- world.style.setProperty('--map-inverse-zoom',String(1/zoom));
+ world.style.width=width+'px';
+ world.style.height=height+'px';
+ world.style.left=panX-width/2+'px';
+ world.style.top=panY-height/2+'px';
+ world.style.setProperty('--map-zoom',String(zoom));
  const current=activeCharacter();
  if(current)current.mapView={zoom,panX,panY};
  const zoomLabel=$('[data-map-zoom-label]');if(zoomLabel)zoomLabel.textContent=`${Math.round(zoom*100)}%`;
@@ -141,30 +146,30 @@ function scheduleViewSave(){
  viewSaveTimer=setTimeout(()=>{viewSaveTimer=null;persist()},220);
 }
 function pointFromClient(clientX,clientY){
- const stage=$('[data-map-stage]'),world=$('[data-map-world]');
- if(!stage||!world||!world.offsetWidth||!world.offsetHeight)return null;
+ const stage=$('[data-map-stage]'),frame=$('[data-map-frame]');
+ if(!stage||!frame||!frame.offsetWidth||!frame.offsetHeight)return null;
  const rect=stage.getBoundingClientRect(),view=mapView(),zoom=Number(view.zoom)||1;
  return{
-  x:clamp(0.5+(clientX-rect.left-rect.width/2-(Number(view.panX)||0))/(world.offsetWidth*zoom),0,1),
-  y:clamp(0.5+(clientY-rect.top-rect.height/2-(Number(view.panY)||0))/(world.offsetHeight*zoom),0,1)
+  x:clamp(0.5+(clientX-rect.left-rect.width/2-(Number(view.panX)||0))/(frame.offsetWidth*zoom),0,1),
+  y:clamp(0.5+(clientY-rect.top-rect.height/2-(Number(view.panY)||0))/(frame.offsetHeight*zoom),0,1)
  };
 }
 function panTo(imageX,imageY,zoom=Number(mapView().zoom)||1){
- const stage=$('[data-map-stage]'),world=$('[data-map-world]'),current=activeCharacter();
- if(!stage||!world||!current)return false;
- const width=world.offsetWidth,height=world.offsetHeight;
- zoom=clamp(zoom,Number(mapSettings().minZoom)||1,Number(mapSettings().maxZoom)||6);
+ const stage=$('[data-map-stage]'),frame=$('[data-map-frame]'),current=activeCharacter();
+ if(!stage||!frame||!current)return false;
+ const width=frame.offsetWidth,height=frame.offsetHeight;
+ zoom=boundedZoom(zoom);
  current.mapView={zoom,panX:(0.5-imageX)*width*zoom,panY:(0.5-imageY)*height*zoom};
- mapTransforms();persist();return true;
+ mapTransforms();scheduleViewSave();return true;
 }
 function zoomAt(clientX,clientY,nextZoom){
- const stage=$('[data-map-stage]'),world=$('[data-map-world]'),current=activeCharacter();
- if(!stage||!world||!current)return;
- const rect=stage.getBoundingClientRect(),view=mapView(),settings=mapSettings();
- const min=Number(settings.minZoom)||1,max=Number(settings.maxZoom)||6,oldZoom=Number(view.zoom)||1,newZoom=clamp(nextZoom,min,max);
- const imageX=0.5+(clientX-rect.left-rect.width/2-(Number(view.panX)||0))/(world.offsetWidth*oldZoom);
- const imageY=0.5+(clientY-rect.top-rect.height/2-(Number(view.panY)||0))/(world.offsetHeight*oldZoom);
- current.mapView={zoom:newZoom,panX:clientX-rect.left-rect.width/2-(imageX-0.5)*world.offsetWidth*newZoom,panY:clientY-rect.top-rect.height/2-(imageY-0.5)*world.offsetHeight*newZoom};
+ const stage=$('[data-map-stage]'),current=activeCharacter();
+ if(!stage||!current)return;
+ const rect=stage.getBoundingClientRect(),view=mapView();
+ const zoom=boundedZoom(nextZoom),ratio=zoom/(Number(view.zoom)||1);
+ if(ratio===1)return;
+ const x=clientX-rect.left-rect.width/2,y=clientY-rect.top-rect.height/2;
+ current.mapView={zoom,panX:x-(x-(Number(view.panX)||0))*ratio,panY:y-(y-(Number(view.panY)||0))*ratio};
  scheduleTransform();
  scheduleViewSave();
 }
@@ -185,9 +190,9 @@ function filteredMarkers(){
  });
 }
 function colorValue(value,fallback='#8aa6ff'){return /^#[0-9a-f]{6}$/i.test(String(value||''))?value:fallback}
-function markerMarkup(item,selected,zoom,settings){
+function markerMarkup(item,selected,settings){
  const point=imagePosition(item);if(!point)return'';
- const fields=item.fields||{},style=markerStyle(item),fixed=settings.markerScale!==false,scale=fixed?1/(Number(zoom)||1):1;
+ const fields=item.fields||{},style=markerStyle(item),scale=settings.markerScale===false?'var(--map-zoom,1)':1;
  return`<button class="map-marker ${selected?.id===item.id?'selected':''} ${fields.favorite?'is-favorite':''}" data-map-marker="${esc(item.id)}" data-map-searchable="${esc(textFields(item))}" style="left:${point.x*100}%;top:${point.y*100}%;--marker-color:${esc(style.color)};--marker-scale:${scale}" title="${esc(entityLabel(item))} · ${esc(fields.category||'Sonstiges')}" aria-label="${esc(entityLabel(item))}"><span class="map-marker-glyph">${esc(style.icon)}</span>${settings.labels!==false?`<span class="map-marker-label">${esc(entityLabel(item))}</span>`:''}</button>`;
 }
 function polygonMarkup(areas,selected){
@@ -243,32 +248,120 @@ function calibrationPanel(){
 }
 function settingsPanel(){
  const settings=mapSettings(),current=activeCharacter();
- return`<details class="map-tools-panel"><summary>Karteneinstellungen</summary><div class="map-tools-content"><form data-form="map-settings"><div class="form-grid"><div class="field"><label>Markergröße</label><input name="markerSize" type="range" min="18" max="48" value="${clamp(Number(settings.markerSize)||28,18,48)}"></div><label class="tool-setting"><input name="labels" type="checkbox" ${settings.labels===false?'':'checked'}> Beschriftungen anzeigen</label><label class="tool-setting"><input name="markerScale" type="checkbox" ${settings.markerScale===false?'':'checked'}> Markergröße beim Zoomen konstant halten</label><label class="tool-setting"><input name="showCoordinates" type="checkbox" ${settings.showCoordinates===false?'':'checked'}> Koordinatenanzeige</label><label class="tool-setting"><input name="animations" type="checkbox" ${settings.animations===false?'':'checked'}> Animationen aktivieren</label><label class="tool-setting"><input name="boundaries" type="checkbox" ${settings.boundaries===false?'':'checked'}> Kartenbewegung begrenzen</label><label class="tool-setting"><input name="cluster" type="checkbox" ${settings.cluster===false?'':'checked'}> Marker bei hoher Dichte bündeln</label><div class="field"><label>Polygon-Transparenz</label><input name="areaOpacity" type="range" min="0.05" max="0.8" step="0.05" value="${clamp(Number(settings.areaOpacity)||0.25,0.05,0.8)}"></div><div class="field"><label>Routenstärke</label><input name="routeWidth" type="range" min="1" max="16" value="${clamp(Number(settings.routeWidth)||4,1,16)}"></div><div class="field"><label>Zoomgeschwindigkeit</label><input name="zoomSpeed" type="range" min="0.05" max="0.5" step="0.05" value="${clamp(Number(settings.zoomSpeed)||0.15,0.05,0.5)}"></div><div class="field"><label>Minimaler Zoom</label><input name="minZoom" type="number" min="0.5" max="1" step="0.1" value="${clamp(Number(settings.minZoom)||1,0.5,1)}"></div><div class="field"><label>Maximaler Zoom</label><input name="maxZoom" type="number" min="2" max="12" value="${clamp(Number(settings.maxZoom)||6,2,12)}"></div><div class="field"><label>Hintergrundfarbe</label><input name="background" type="color" value="${esc(colorValue(settings.background,'#101722'))}"></div></div><details class="map-category-settings"><summary>Kategorienfarben & Symbole</summary><div class="map-category-grid">${categories().map((item,index)=>`<div class="map-category-style"><strong>${esc(item.name)}</strong><label>Farbe <input name="categoryColor${index}" type="color" value="${esc(item.color)}"></label><label>Symbol <select name="categoryIcon${index}">${ICONS.map(icon=>`<option value="${esc(icon)}" ${icon===item.icon?'selected':''}>${esc(icon)}</option>`).join('')}</select></label></div>`).join('')}</div></details><div class="form-actions"><button class="button button-small">Einstellungen speichern</button><button type="button" class="button button-quiet button-small" data-map-action="view-reset">Kartenausschnitt zurücksetzen</button></div></form><p class="hint">Einstellungen werden nur lokal im Profil von ${esc(current?.name||'diesem Charakter')} gespeichert.</p></div></details>`;
+ return`<details class="map-tools-panel"><summary>Karteneinstellungen</summary><div class="map-tools-content"><form data-form="map-settings"><div class="form-grid"><div class="field"><label>Markergröße</label><input name="markerSize" type="range" min="18" max="48" value="${clamp(Number(settings.markerSize)||28,18,48)}"></div><label class="tool-setting"><input name="labels" type="checkbox" ${settings.labels===false?'':'checked'}> Beschriftungen anzeigen</label><label class="tool-setting"><input name="markerScale" type="checkbox" ${settings.markerScale===false?'':'checked'}> Markergröße beim Zoomen konstant halten</label><label class="tool-setting"><input name="showCoordinates" type="checkbox" ${settings.showCoordinates===false?'':'checked'}> Koordinatenanzeige</label><label class="tool-setting"><input name="animations" type="checkbox" ${settings.animations===false?'':'checked'}> Animationen aktivieren</label><label class="tool-setting"><input name="boundaries" type="checkbox" ${settings.boundaries===false?'':'checked'}> Kartenbewegung begrenzen</label><label class="tool-setting"><input name="cluster" type="checkbox" ${settings.cluster===false?'':'checked'}> Marker bei hoher Dichte bündeln</label><div class="field"><label>Polygon-Transparenz</label><input name="areaOpacity" type="range" min="0.05" max="0.8" step="0.05" value="${clamp(Number(settings.areaOpacity)||0.25,0.05,0.8)}"></div><div class="field"><label>Routenstärke</label><input name="routeWidth" type="range" min="1" max="16" value="${clamp(Number(settings.routeWidth)||4,1,16)}"></div><div class="field"><label>Zoomgeschwindigkeit</label><input name="zoomSpeed" type="range" min="0.05" max="0.5" step="0.05" value="${clamp(Number(settings.zoomSpeed)||0.15,0.05,0.5)}"></div><div class="field"><label>Minimaler Zoom</label><input name="minZoom" type="number" min="0.5" max="1" step="0.1" value="${clamp(Number(settings.minZoom)||1,0.5,1)}"></div><div class="field"><label>Maximaler Zoom</label><input name="maxZoom" type="number" min="2" max="12" value="${maxZoom()}"></div><div class="field"><label>Hintergrundfarbe</label><input name="background" type="color" value="${esc(colorValue(settings.background,'#101722'))}"></div></div><details class="map-category-settings"><summary>Kategorienfarben & Symbole</summary><div class="map-category-grid">${categories().map((item,index)=>`<div class="map-category-style"><strong>${esc(item.name)}</strong><label>Farbe <input name="categoryColor${index}" type="color" value="${esc(item.color)}"></label><label>Symbol <select name="categoryIcon${index}">${ICONS.map(icon=>`<option value="${esc(icon)}" ${icon===item.icon?'selected':''}>${esc(icon)}</option>`).join('')}</select></label></div>`).join('')}</div></details><div class="form-actions"><button class="button button-small">Einstellungen speichern</button><button type="button" class="button button-quiet button-small" data-map-action="view-reset">Kartenausschnitt zurücksetzen</button></div></form><p class="hint">Einstellungen werden nur lokal im Profil von ${esc(current?.name||'diesem Charakter')} gespeichert.</p></div></details>`;
 }
 function visibleCharacterOptions(selected){
  return`<option value="">Alle Charaktere</option>${db.characters.map(item=>`<option value="${esc(item.id)}" ${item.id===selected?'selected':''}>${esc(item.name)}</option>`).join('')}`;
 }
-function showTarget(x,y,label){
+function showTarget(x,y,label,saved=false){
  ui.mapTarget={x,y,label};
  const pin=$('.address-pin');
  pin.hidden=false;pin.style.left=x*100+'%';pin.style.top=y*100+'%';
  $('[data-address-label]').textContent=label;
  panTo(x,y,Math.max(5,mapView().zoom||1));
- $('[data-map-stage]').scrollIntoView({block:'nearest'});
+ if(stateVLocation){
+  stateVLocation.saved=saved;
+  stateVLocation.picking=false;
+  const panel=renderLocationPanel();
+  panel?.scrollIntoView?.({block:'start'});
+ }else $('[data-map-stage]').scrollIntoView({block:'nearest'});
 }
+const addressKey=value=>value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g,'');
 function addressMatches(query){
- const clean=value=>value.toLowerCase().replace(/[^a-z0-9]/g,'');
- const key=clean(query);
+ const key=addressKey(query);
  if(!key)return [];
- return Object.keys(window.RPAddresses).filter(name=>clean(name).includes(key))
-  .sort((a,b)=>Number(clean(b).startsWith(key))-Number(clean(a).startsWith(key))||a.localeCompare(b)).slice(0,10);
+ return Object.keys(window.RPAddresses).filter(name=>addressKey(name).includes(key))
+  .sort((a,b)=>Number(addressKey(b).startsWith(key))-Number(addressKey(a).startsWith(key))||a.localeCompare(b)).slice(0,10);
+}
+function addressName(query,matches=addressMatches(query)){
+ return matches.find(name=>addressKey(name)===addressKey(query))||
+  (matches.length===1&&!/^\d+$/.test(query)?matches[0]:null);
+}
+
+// The street index has one label per street, not individual house numbers.
+// Only an explicit save writes a position to the current character.
+let stateVLocation=null;
+function clearStateVTarget(){
+ if(!stateVLocation)return;
+ stateVLocation=null;
+ ui.mapTarget=null;
+ const pin=$('.address-pin'),field=$('[data-address]');
+ if(pin){pin.hidden=true;$('[data-address-label]').textContent=''}
+ if(field){field.value='';$('#address-options').innerHTML=''}
+ renderLocationPanel();
+}
+function renderLocationPanel(){
+ const panel=$('[data-sv-location]');
+ if(panel){panel.hidden=!stateVLocation;panel.innerHTML=locationPanel()}
+ return panel;
+}
+function locationPanel(){
+ if(!stateVLocation)return '';
+ const {name,picking,saved}=stateVLocation;
+ const hint=picking?'Klicke auf den genauen Standort in der Karte.':saved?'Gespeicherte Position für diesen Charakter.':
+  ui.mapTarget?'Prüfe den markierten Punkt. Die Straßensuche kennt keine Hausnummern.':'Keine eindeutige Straße gefunden. Suche eine Straße oder wähle den Punkt auf der Karte.';
+ return `<div class="notice"><strong>${esc(name)}</strong> · ${hint}
+  <div class="form-actions">
+   ${ui.mapTarget&&!picking&&!saved?'<button class="button button-small" data-map-action="sv-save">Position speichern</button>':''}
+   <button class="button button-quiet button-small" data-map-action="sv-pick">${picking?'Auswahl abbrechen':'Punkt wählen'}</button>
+   <button class="button button-quiet button-small" data-map-action="sv-close">Schließen</button>
+  </div></div>`;
+}
+function locateAddress(address,source){
+ const current=activeCharacter(),field=$('[data-address]');
+ if(ui.page!=='map'||!current||!field)return false;
+ clearStateVTarget();
+ const raw=String(address||'').trim();
+ const street=raw.replace(/[,\s]+#?\s*\d+[a-z]?$/i,'').trim();
+ const name=addressName(raw)||(street!==raw?addressName(street):null);
+ field.value=name||street;
+ handleInput({target:field});
+ ui.mapTarget=null;
+ $('.address-pin').hidden=true;
+ if(['factory','building'].includes(source?.kind)&&source.id){
+  const key=source.kind+':'+source.id;
+  const point=current.statevLocations?.[key];
+  const saved=[point?.x,point?.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1);
+  stateVLocation={owner:current,key,name:source.name||raw||'StateV',saved};
+  if(saved){
+   showTarget(point.x,point.y,name||'Gespeicherter Standort',true);
+   return true;
+  }
+ }
+ if(!name){
+  renderLocationPanel();
+  field.focus?.();
+  return false;
+ }
+ const [px,py]=window.RPAddresses[name];
+ showTarget(px/6144,py/9216,name);
+ return true;
+}
+async function locationAction(action){
+ if(!stateVLocation||stateVLocation.owner!==activeCharacter()||action==='sv-close'){
+  clearStateVTarget();
+  return;
+ }
+ if(action==='sv-pick')stateVLocation.picking=!stateVLocation.picking;
+ if(action==='sv-save'&&ui.mapTarget&&!stateVLocation.picking){
+  const context=stateVLocation,{owner,key}=context,target=ui.mapTarget;
+  const previous=owner.statevLocations;
+  const updated={...previous,[key]:{x:target.x,y:target.y}};
+  owner.statevLocations=updated;
+  const saved=await save();
+  if(!saved&&owner.statevLocations===updated)owner.statevLocations=previous;
+  if(context!==stateVLocation||target!==ui.mapTarget)return;
+  context.saved=saved;
+ }
+ renderLocationPanel();
 }
 function markerLayer(items,selected,zoom,settings){
  const mapItems=items.filter(item=>!item.fields.hidden);
- return mapItems.length>400&&settings.cluster!==false?clusteredMarkerMarkup(mapItems,selected,zoom,settings):mapItems.map(item=>markerMarkup(item,selected,zoom,settings)).join('');
+ return mapItems.length>400&&settings.cluster!==false?clusteredMarkerMarkup(mapItems,selected,zoom,settings):mapItems.map(item=>markerMarkup(item,selected,settings)).join('');
 }
 function pageMap(){
  const current=activeCharacter();
+ if(stateVLocation&&stateVLocation.owner!==current)clearStateVTarget();
  if(!current)return`${head('GTA-V-Karte','Erstelle einen Charakter, um eine lokale Kartenansicht anzulegen.')}<div class="panel panel-pad">${empty('Für Kartenobjekte wird ein Charakterprofil benötigt.')}</div>`;
  if(current.mapDataVersion===undefined){current.mapDataVersion=1;persist()}
  const filters=current.mapFilters||{},settings=mapSettings(),items=filteredMarkers();
@@ -317,8 +410,9 @@ function pageMap(){
     <section class="map-selection-panel">${selectedDetails(selected)}</section>
    </aside>
    <main class="map-main">
+    <div data-sv-location ${stateVLocation?'':'hidden'}>${locationPanel()}</div>
     <div class="map-stage ${ui.mapAddMode?'map-add-mode':''} ${drawing?'map-draw-mode':''} ${ui.mapCalibrationMode?'map-calibration-mode':''}" data-map-stage tabindex="0" style="background:${esc(colorValue(settings.background,'#101722'))}" role="application" aria-label="Interaktive GTA-V-Karte">
-     <div class="map-world" data-map-world style="transform:translate(-50%,-50%) translate(${Number(mapView().panX)||0}px,${Number(mapView().panY)||0}px) scale(${zoom})">
+     <div class="map-frame" data-map-frame><div class="map-world" data-map-world>
       <img data-map-image src="assets/los-santos-custom.png" alt="Benutzerdefinierte GTA-V-Karte von Los Santos und Blaine County" draggable="false">
       <svg class="map-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="Kartenflächen und Routen">
        <defs><marker id="map-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker></defs>
@@ -328,8 +422,8 @@ function pageMap(){
       </svg>
       <span class="address-pin" ${ui.mapTarget?`style="left:${ui.mapTarget.x*100}%;top:${ui.mapTarget.y*100}%"`:'hidden'}><span data-address-label aria-live="polite">${esc(ui.mapTarget?.label||'')}</span></span>
       <div data-marker-layer>${markerLayer(items,selected,zoom,settings)}</div>${ui.mapDraft?`<span class="map-draft-dot" style="left:${ui.mapDraft.x*100}%;top:${ui.mapDraft.y*100}%"></span>`:''}
-     </div>
-     <div class="map-zoom-controls"><button class="icon-button" data-map-action="zoom-in" aria-label="Vergrößern">+</button><button class="icon-button" data-map-action="zoom-out" aria-label="Verkleinern">−</button><button class="icon-button" data-map-action="zoom-reset" aria-label="Ansicht anpassen">⌂</button><label class="map-zoom-range"><span data-map-zoom-label>${Math.round(zoom*100)}%</span><input type="range" min="${Number(settings.minZoom)||1}" max="${Number(settings.maxZoom)||6}" step="0.1" value="${zoom}" data-map-zoom-input aria-label="Kartenzoom"></label></div>
+     </div></div>
+     <div class="map-zoom-controls"><button class="icon-button" data-map-action="zoom-in" aria-label="Vergrößern">+</button><button class="icon-button" data-map-action="zoom-out" aria-label="Verkleinern">−</button><button class="icon-button" data-map-action="zoom-reset" aria-label="Ansicht anpassen">⌂</button><label class="map-zoom-range"><span data-map-zoom-label>${Math.round(zoom*100)}%</span><input type="range" min="${Number(settings.minZoom)||1}" max="${maxZoom()}" step="0.1" value="${zoom}" data-map-zoom-input aria-label="Kartenzoom"></label></div>
      <div class="map-stage-notice" data-map-image-notice hidden>Das Kartenbild <code>assets/los-santos-custom.png</code> konnte nicht geladen werden. Die Kartendaten bleiben gespeichert.</div>
     </div>
     <footer class="map-statusbar" ${settings.showCoordinates===false?'hidden':''}><span data-map-coordinates>Bild-X — · Bild-Y —</span><span>Zoom <strong data-map-zoom-label>${Math.round(zoom*100)}%</strong></span><span>Modus <strong>${esc(mapMode)}</strong></span><span>Kalibrierung <strong>${customCalibrationValid()?'eigene':'Standard (ca.)'}</strong></span></footer>
@@ -351,7 +445,7 @@ function clusteredMarkerMarkup(items,selected,zoom,settings){
  for(const item of items){const point=imagePosition(item),key=`${Math.floor(point.x*100/grid)}:${Math.floor(point.y*100/grid)}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item)}
  return[...groups.values()].map(group=>{
   const expanded=group.filter(item=>expandedMarkerIds.has(item.id)),remaining=group.filter(item=>!expandedMarkerIds.has(item.id));
-  const markers=group.filter(item=>expandedMarkerIds.has(item.id)||remaining.length<4).map(item=>markerMarkup(item,selected,zoom,settings)).join('');
+  const markers=group.filter(item=>expandedMarkerIds.has(item.id)||remaining.length<4).map(item=>markerMarkup(item,selected,settings)).join('');
   if(remaining.length<4)return markers;
   const points=remaining.map(imagePosition),centerX=points.reduce((sum,point)=>sum+point.x,0)/points.length,centerY=points.reduce((sum,point)=>sum+point.y,0)/points.length;
   return`${markers}<button class="map-marker-cluster" data-map-cluster="${esc(remaining.map(item=>item.id).join(','))}" style="left:${centerX*100}%;top:${centerY*100}%" aria-label="${remaining.length} Marker anzeigen">${remaining.length}</button>`;
@@ -408,7 +502,7 @@ function handleSubmit(form,createMarker=false){
  try{
   if(kind==='map-address'){
    const query=String(get('address')||'').trim(),matches=addressMatches(query);
-   const name=matches.find(value=>value.toLowerCase()===query.toLowerCase())||(matches.length===1&& !/^\d+$/.test(query)?matches[0]:null);
+   const name=addressName(query,matches);
    if(!name){toast(matches.length?'Bitte einen Vorschlag auswählen.':'Keine passende Kartenbeschriftung gefunden.',true);return true}
    const [px,py]=window.RPAddresses[name],x=px/6144,y=py/9216;
    $('[data-address]').value=name;
@@ -477,6 +571,7 @@ function handleSubmit(form,createMarker=false){
    if(!Number.isFinite(x)||!Number.isFinite(y)){toast('Bitte gültige GTA-X- und GTA-Y-Werte eingeben. Komma oder Punkt sind als Dezimaltrennzeichen erlaubt.',true);return true}
    const point=engine.gtaToImage(x,y,currentCalibration());
    if(point.x<0||point.x>1||point.y<0||point.y>1){toast('Diese Koordinaten liegen außerhalb des Kartenbilds.',true);return true}
+   clearStateVTarget();
    ui.mapJump={x,y};
    if(createMarker){
     ui.mapTarget=null;ui.mapDraft={...point,gta:{x,y}};ui.mapEditing=null;ui.mapSelectedMarker=null;
@@ -514,7 +609,7 @@ function handleSubmit(form,createMarker=false){
     animations:values.has('animations'),boundaries:values.has('boundaries'),cluster:values.has('cluster'),
     areaOpacity:clamp(Number(get('areaOpacity'))||0.25,0.05,0.8),routeWidth:clamp(Number(get('routeWidth'))||4,1,16),
     zoomSpeed:clamp(Number(get('zoomSpeed'))||0.15,0.05,0.5),minZoom:clamp(Number(get('minZoom'))||1,0.5,1),
-    maxZoom:clamp(Number(get('maxZoom'))||6,2,12),background:colorValue(get('background'),'#101722')
+    maxZoom:clamp(Number(get('maxZoom'))||12,2,12),background:colorValue(get('background'),'#101722')
    };
    current.mapCategoryStyles=Object.fromEntries(categories().map((item,index)=>[item.name,{color:colorValue(get(`categoryColor${index}`),item.color),icon:ICONS.includes(String(get(`categoryIcon${index}`)))?String(get(`categoryIcon${index}`)):item.icon}]));
    current.mapDataVersion=1;
@@ -614,6 +709,8 @@ async function importMap(file){
 function handleAction(button){
  const action=button.dataset.mapAction,id=button.dataset.id,current=activeCharacter();
  if(!action)return false;
+ if(action.startsWith('sv-')){locationAction(action);return true}
+ if(['marker-add','draw-area','draw-route','calibration-mode','map-edit','edit-toggle','zoom-reset','view-reset'].includes(action))clearStateVTarget();
  const selected=entity(id||ui.mapSelectedMarker);
  if(action==='fullscreen'){const stage=$('[data-map-stage]');if(!document.fullscreenElement)stage?.requestFullscreen?.().catch(error=>toast(`Vollbild nicht verfügbar: ${error.message}`,true));else document.exitFullscreen?.();return true}
  if(action==='import'){$('[data-map-import]')?.click();return true}
@@ -621,7 +718,7 @@ function handleAction(button){
  if(action==='zoom-in'||action==='zoom-out'){
   const stage=$('[data-map-stage]');if(stage){const rect=stage.getBoundingClientRect(),view=mapView(),step=Number(mapSettings().zoomSpeed)||0.15;zoomAt(rect.left+rect.width/2,rect.top+rect.height/2,(Number(view.zoom)||1)*(1+(action==='zoom-in'?step:-step)))}return true;
  }
- if(action==='zoom-reset'||action==='view-reset'){ui.mapTarget=null;$('.address-pin').hidden=true;current.mapView={zoom:1,panX:0,panY:0};mapTransforms();save();return true}
+ if(action==='zoom-reset'||action==='view-reset'){ui.mapTarget=null;$('.address-pin').hidden=true;current.mapView={zoom:1,panX:0,panY:0};mapTransforms();scheduleViewSave();return true}
  if(action==='fullscreen')return true;
  if(action==='favorite-filter'){current.mapFilters={...(current.mapFilters||{}),favoritesOnly:!current.mapFilters?.favoritesOnly};rerender();return true}
  if(action==='hidden-filter'){current.mapFilters={...(current.mapFilters||{}),includeHidden:!current.mapFilters?.includeHidden};rerender();return true}
@@ -686,6 +783,12 @@ function handleClick(event){
  if(suppressMapClick){suppressMapClick=false;event.preventDefault();return true}
  const button=event.target.closest?.('[data-map-action]');if(button&&handleAction(button)){event.preventDefault();return true}
  const activeStage=event.target.closest?.('[data-map-stage]');
+ if(activeStage&&stateVLocation?.picking){
+  if(!event.target.closest?.('[data-map-world]'))return true;
+  const point=pointFromClient(event.clientX,event.clientY);
+  if(point)showTarget(point.x,point.y,'Gewählter Standort');
+  return true;
+ }
  if(activeStage&&(ui.mapCalibrationMode||ui.mapDrawing||ui.mapAddMode||(ui.mapVertexEdit&&ui.mapSelectedShape))){
   const point=pointFromClient(event.clientX,event.clientY);if(!point)return true;
   if(ui.mapCalibrationMode){ui.mapPendingReference=point;rerender();return true}
@@ -697,7 +800,7 @@ function handleClick(event){
  }
  const marker=event.target.closest?.('[data-map-marker]');if(marker){ui.mapSelectedMarker=marker.dataset.mapMarker;ui.mapDetailsClosed=false;ui.mapSelectedShape=null;ui.mapEditing=null;rerender();return true}
  const shapeList=event.target.closest?.('[data-map-shape-select]');if(shapeList){ui.mapSelectedShape=shapeList.dataset.mapShapeSelect;ui.mapSelectedMarker=null;ui.mapDetailsClosed=true;rerender();return true}
- const cluster=event.target.closest?.('[data-map-cluster]');if(cluster){const ids=cluster.dataset.mapCluster.split(','),targets=ids.map(entity).filter(Boolean),points=targets.map(imagePosition).filter(Boolean);if(ids.length){ids.forEach(id=>expandedMarkerIds.add(id));ui.mapSelectedMarker=ids[0];ui.mapDetailsClosed=false;ui.mapFilters={...(activeCharacter().mapFilters||{}),query:''};rerender();if(points.length){const centerX=points.reduce((sum,point)=>sum+point.x,0)/points.length,centerY=points.reduce((sum,point)=>sum+point.y,0)/points.length,view=mapView(),settings=mapSettings();panTo(centerX,centerY,clamp((Number(view.zoom)||1)*2,Number(settings.minZoom)||1,Number(settings.maxZoom)||6))}}return true}
+ const cluster=event.target.closest?.('[data-map-cluster]');if(cluster){const ids=cluster.dataset.mapCluster.split(','),targets=ids.map(entity).filter(Boolean),points=targets.map(imagePosition).filter(Boolean);if(ids.length){ids.forEach(id=>expandedMarkerIds.add(id));ui.mapSelectedMarker=ids[0];ui.mapDetailsClosed=false;ui.mapFilters={...(activeCharacter().mapFilters||{}),query:''};rerender();if(points.length){const centerX=points.reduce((sum,point)=>sum+point.x,0)/points.length,centerY=points.reduce((sum,point)=>sum+point.y,0)/points.length,view=mapView(),settings=mapSettings();panTo(centerX,centerY,clamp((Number(view.zoom)||1)*2,Number(settings.minZoom)||1,maxZoom()))}}return true}
  const list=event.target.closest?.('[data-map-list]');if(list){const item=entity(list.dataset.mapList),point=item&&imagePosition(item);ui.mapSelectedMarker=item?.id||null;ui.mapDetailsClosed=false;if(point)panTo(point.x,point.y);rerender();return true}
  const shape=event.target.closest?.('[data-map-shape-id]');if(shape&&!event.target.matches?.('[data-map-vertex]')){ui.mapSelectedShape=shape.dataset.mapShapeId;ui.mapSelectedMarker=null;rerender();return true}
  const stage=event.target.closest?.('[data-map-stage]');if(stage)return true;
@@ -747,7 +850,7 @@ function handlePointerDown(event){
  if(ui.page!=='map')return false;
  const stage=event.target.closest?.('[data-map-stage]');if(!stage)return false;
  const vertex=event.target.closest?.('[data-map-vertex]'),marker=event.target.closest?.('[data-map-marker]');
- if(ui.mapAddMode||ui.mapCalibrationMode||ui.mapDrawing)return true;
+ if(ui.mapAddMode||ui.mapCalibrationMode||ui.mapDrawing||stateVLocation?.picking)return true;
  if(event.target.closest?.('.map-zoom-controls')||(!ui.mapEditMode&&marker))return true;
  pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
  stage.setPointerCapture?.(event.pointerId);
@@ -762,22 +865,26 @@ function handlePointerDown(event){
 }
 function handlePointerMove(event){
  if(ui.page!=='map')return false;
- updateCoordinates(event.clientX,event.clientY);
+ if(event.target?.closest?.('[data-map-stage]'))updateCoordinates(event.clientX,event.clientY);
  if(!pointers.has(event.pointerId))return false;
  pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
  if(pointers.size===2&&gesture?.type==='pinch'){
   const points=[...pointers.values()],distance=Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y),midX=(points[0].x+points[1].x)/2,midY=(points[0].y+points[1].y)/2;
-  const stage=$('[data-map-stage]'),rect=stage?.getBoundingClientRect(),settings=mapSettings();
+  const rect=$('[data-map-stage]')?.getBoundingClientRect();
   if(rect){
-   const oldZoom=gesture.zoom,newZoom=clamp(gesture.zoom*distance/Math.max(1,gesture.distance),Number(settings.minZoom)||1,Number(settings.maxZoom)||6);
-   const worldX=0.5+(gesture.midX-rect.left-rect.width/2-gesture.panX)/($('[data-map-world]').offsetWidth*oldZoom);
-   const worldY=0.5+(gesture.midY-rect.top-rect.height/2-gesture.panY)/($('[data-map-world]').offsetHeight*oldZoom);
-   const current=activeCharacter();current.mapView={zoom:newZoom,panX:midX-rect.left-rect.width/2-(worldX-0.5)*$('[data-map-world]').offsetWidth*newZoom,panY:midY-rect.top-rect.height/2-(worldY-0.5)*$('[data-map-world]').offsetHeight*newZoom};scheduleTransform();
+   const zoom=boundedZoom(gesture.zoom*distance/Math.max(1,gesture.distance)),ratio=zoom/gesture.zoom;
+   const cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;
+   const panX=midX-cx-(gesture.midX-cx-gesture.panX)*ratio;
+   const panY=midY-cy-(gesture.midY-cy-gesture.panY)*ratio;
+   activeCharacter().mapView={zoom,panX,panY};
+   gesture.moved=true;
+   scheduleTransform();
   }
   event.preventDefault();return true;
  }
  if(!gesture||gesture.pointerId!==event.pointerId)return true;
- if(Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>3)gesture.moved=true;
+ if(!gesture.moved&&Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)<=3)return true;
+ gesture.moved=true;
  const point=pointFromClient(event.clientX,event.clientY);
  if(gesture.type==='pan'){
   const current=activeCharacter();current.mapView={...(current.mapView||{}),panX:gesture.panX+event.clientX-gesture.x,panY:gesture.panY+event.clientY-gesture.y};scheduleTransform();
@@ -791,15 +898,16 @@ function handlePointerMove(event){
 function handlePointerUp(event){
  if(ui.page!=='map')return false;
  pointers.delete(event.pointerId);
- if(gesture?.type==='pinch'){if(pointers.size<2){gesture=null;save()}return true}
+ if(gesture?.type==='pinch'){if(pointers.size<2){if(gesture.moved)scheduleViewSave();gesture=null}return true}
  if(!gesture||gesture.pointerId!==event.pointerId)return false;
  const completed=gesture;gesture=null;
  if(completed.moved||completed.type==='vertex'){suppressMapClick=true;setTimeout(()=>{suppressMapClick=false},0)}
- if(completed.type==='marker'&&ui.mapDragPosition){
+ if(completed.moved&&completed.type==='marker'&&ui.mapDragPosition){
   const item=entity(completed.id),point=ui.mapDragPosition;
   if(item){const previous=item.fields.coordinates||{},gta=previous.system==='gta'?engine.imageToGta(point.x,point.y,currentCalibration()):null;item.fields.coordinates=gta?{system:'gta',...gta,...(Number.isFinite(Number(previous.z))?{z:Number(previous.z)}:{})}:{system:'image',x:point.x,y:point.y};item.fields.x=point.x*100;item.fields.y=point.y*100;item.updatedAt=new Date().toISOString();save();rerender()}
   ui.mapDragPosition=null;
- }else if(completed.type==='vertex'||(completed.type==='pan'&&completed.moved)){save()}
+ }else if(completed.moved&&completed.type==='vertex')save();
+ else if(completed.moved&&completed.type==='pan')scheduleViewSave();
  return true;
 }
 function handleWheel(event){
@@ -815,6 +923,7 @@ function handleDoubleClick(event){
 function handleKeydown(event){
  if(ui.page!=='map')return false;
  if(event.key==='Escape'){
+  if(stateVLocation?.picking){locationAction('sv-pick');return true}
   if(ui.mapDrawing){ui.mapDrawing=null;rerender();return true}
   if(ui.mapEditing||ui.mapDraft){closeEditor();return true}
   if(ui.mapCalibrationMode){ui.mapCalibrationMode=false;rerender();return true}
@@ -828,7 +937,7 @@ function handleKeydown(event){
   event.preventDefault();scheduleTransform();scheduleViewSave();return true;
  }
  if(['+','=','-','0'].includes(event.key)){
-  if(event.key==='0'){ui.mapTarget=null;$('.address-pin').hidden=true;activeCharacter().mapView={zoom:1,panX:0,panY:0};scheduleTransform();scheduleViewSave()}
+  if(event.key==='0'){clearStateVTarget();ui.mapTarget=null;$('.address-pin').hidden=true;activeCharacter().mapView={zoom:1,panX:0,panY:0};scheduleTransform();scheduleViewSave()}
   else{const rect=stage.getBoundingClientRect(),factor=Number(mapSettings().zoomSpeed)||0.15;zoomAt(rect.left+rect.width/2,rect.top+rect.height/2,(Number(mapView().zoom)||1)*(event.key==='-'?1-factor:1+factor))}
   event.preventDefault();return true;
  }
@@ -841,5 +950,5 @@ function init(){
 function readMapBackup(file){return importMap(file)}
 
 init();
-return{pageMap,afterRender(){scheduleExpiry();if(ui.page==='map'){mapTransforms();syncMarkerSize();attachImageHooks()}},handleSubmit,handleAction,handleClick,handleInput,handleChange,handlePointerDown,handlePointerMove,handlePointerUp,handleWheel,handleDoubleClick,handleKeydown,readMapBackup,fitAffine:engine.fitAffine};
+return{pageMap,locateAddress,clearStateVTarget,afterRender(){scheduleExpiry();if(ui.page!=='map')clearStateVTarget();if(ui.page==='map'){mapTransforms();syncMarkerSize();attachImageHooks()}},handleSubmit,handleAction,handleClick,handleInput,handleChange,handlePointerDown,handlePointerMove,handlePointerUp,handleWheel,handleDoubleClick,handleKeydown,readMapBackup,fitAffine:engine.fitAffine};
 })();
