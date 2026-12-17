@@ -2,8 +2,9 @@ window.RPDeskPages = window.RPDeskPages || {};
 window.RPDeskPages.changelog = (() => {
 'use strict';
 const {head,esc,formatDate,badge} = window.RPDesk;
-const APP_VERSION = '2.7';
+const APP_VERSION = '2.8';
 const CHANGELOG = [
+ {version:"2.8",date:"2026-12-17",type:"minor",changes:["Optionale Stream-Deck-Anbindung mit Freigabe je Tab, Charakter und Modul."]},
  {version:"2.7",date:"2026-12-17",type:"minor",changes:["StateV für eigene Firmen und Immobilien mit Lagerplanung, Einkaufsliste und Produktionsrezepten", "Eigene Rezepte ohne Premium, optionale StateV-Rezepte und bestätigte Kartenpositionen pro Charakter", "Karte mit direkter Bildskalierung und bis zu 12-fachem Standardzoom. Beim Verschieben und Zoomen entfallen die Speichermeldungen."]},
  {version:"2.6",date:"2026-12-17",type:"minor",changes:["Schnellnotiz und Taschenrechner über das Stiftsymbol oder Alt+N", "RP-Karte unter Werkzeuge mit PLZ- und Straßensuche sowie GTA-Standardkalibrierung", "Eigene Marker-Kategorien und temporäre Marker", "Zentrierte Pfeile in der Navigation"]},
  {version:"2.5",date:"2026-12-17",type:"minor",changes:["Nachtmodus mit Vinewood-Panorama und roter Akzentfarbe", "Geschützte Backup-Übernahme und Warnung bei Änderungen in anderen Tabs", "Korrigierte Charakterauswahl und Leasing-Treffer in der Suche"]},

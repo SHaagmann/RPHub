@@ -26,6 +26,7 @@ Statische Website ohne Build-Schritt, Backend, externe Bibliotheken oder Trackin
 - Rollenvorlagen bei der Charaktererstellung für Polizei, Medic, Mechaniker und Zivilisten; weitere Tools können jederzeit aktiviert werden
 - Changelog mit Versionshistorie und automatischer Versionspflege
 - Installierbare PWA mit lokalem App-Shell-Cache und Update-Hinweis
+- Optionale Stream-Deck-Anbindung mit Freigabe je Tab, Charakter und Modul
 
 ## Schnellwerkzeuge und Kartensuche
 
@@ -36,6 +37,21 @@ Unter **Werkzeuge → RP-Karte** findest du die Suche nach PLZ und Straßennamen
 Unter der Karte kannst du eigene Marker-Kategorien mit Namen, Farbe und Symbol anlegen. Farben und Symbole lassen sich in den Karteneinstellungen ändern. Marker gelten standardmäßig dauerhaft. Alternativ kannst du 15 Minuten, 1 Stunde, 6 Stunden oder 24 Stunden auswählen. Nach Ablauf entfernt die App den Marker und seine Verknüpfungen, auch beim nächsten Start nach einer Pause. Verknüpfte Datensätze bleiben erhalten. Die Ablaufzeit eines temporären Markers bleibt beim Bearbeiten und im Backup erhalten.
 
 Beim Zoomen zeichnet die RP-Karte das Bild in der gewünschten Größe. Ohne eigenes Limit kannst du bis auf 12× vergrößern. Die Detailtiefe ist durch das Kartenbild mit 6144 × 9216 Pixeln begrenzt. Die App merkt sich den letzten Ausschnitt beim Verschieben und Zoomen ohne Bestätigungsmeldung. Kleine Bewegungen beim Klicken bleiben folgenlos.
+
+## Stream Deck
+
+Ab RP Desk 2.8 ist der Adapter enthalten. Den separaten Patch aus dem Plugin-Repository brauchst du für diese Version nicht.
+
+1. Installiere unter Windows 11 den lokalen Helfer, die Erweiterung für Chrome oder Edge und das [Plugin für Stream Deck](https://github.com/SHaagmann/RP-Desk-Integration#einrichtung). Die Beta 0.1.0-beta.1 setzt Stream Deck Desktop ab 7.1 voraus.
+2. Öffne [RP Desk](https://shaagmann.github.io/RPHub/) im selben Browserprofil wie deine RP-Daten. Wähle **Mein Bereich → Tool-Einstellungen → Stream Deck**.
+3. Markiere den aktiven Charakter und wähle unter **Module auswählen** die gewünschten Bereiche. Für Profilwechsel gib zusätzlich **Charaktere** und das Zielprofil frei. Klicke **Stream Deck Integration aktivieren**.
+4. Wähle im Menü der Erweiterung **GitHub Pages verbinden** oder für den lokalen Test **localhost:4173 verbinden**. Sobald oben **Stream Deck · Verbunden** steht, kannst du die Tasten belegen. Die IDs für Akten, Beschlussvorlagen und Lagerartikel findest du im selben Einstellungsbereich.
+
+Über die **Einsatz-Timeline** erlaubst du das Setzen von Zeitmarken. Für das Kopieren einer Vorlage muss der Tab im Vordergrund sein. Platzhalter bleiben erhalten. Ausgeblendete Module bleiben gesperrt. Bei einem Konflikt prüfe offene Eingaben und andere Tabs vor einem erneuten Tastendruck.
+
+**Deck trennen**, ein Neuladen und eine erfolgreiche Backup-Übernahme beenden die Freigabe. Die Auswahl gilt nur für diesen Tab und wird nicht in Backups gespeichert.
+
+Für lokale Tests starte `python -m http.server 4173 --bind 127.0.0.1` im Projektordner und öffne `http://localhost:4173/`. Der Adapter ist ausschließlich hier und unter der oben verlinkten GitHub-Pages-Adresse aktiv. Auf anderen Hosts, Ports und beim Öffnen über `file://` bleibt die Anbindung aus.
 
 ## StateV für eigene Firmen und Immobilien
 
@@ -68,6 +84,7 @@ Gespeicherte Mindestbestände, Einkaufspreise, Artikelnamen, eigene Rezepte und 
 ## Quellcode-Aufteilung
 
 - `js/core.js` enthält gemeinsame Hilfsfunktionen, versionierte Migrationen, den lokalen Datenspeicher und Entitäten-/Verknüpfungsdienste.
+- `js/integration.js` prüft Freigaben und führt Deck-Befehle aus. `js/desk-protocol.js` und `tests/desk-v1.json` entsprechen dem Protokoll und den Testdaten der Browser-Erweiterung.
 - `js/pages/` enthält die Ansichten für Dashboard/Charaktere, Ermittlungen, Akten, Personen, Fristen und Karte sowie bestehende Organisationstools. `map-engine.js` berechnet die affine Koordinatenumrechnung unabhängig von der UI.
 - `js/quick.js` steuert Schnellnotiz und Taschenrechner. `js/pages/addresses.js` enthält die Suchpositionen als Pixelkoordinaten der unveränderten Kartendatei.
 - `js/statev-api.js` steuert den lesenden Zugriff auf StateV. `js/pages/statev.js` verwaltet die Sitzungen pro Charakter und `js/pages/statev-planning.js` berechnet Lager- und Produktionsbedarf.
@@ -123,6 +140,7 @@ Der erste reguläre Ratenzeitpunkt ist das Vertrags-Startdatum. Bei einer Wochen
 
 ## Datenschutz und Sicherheit
 
+- Die Stream-Deck-Anbindung ist anfangs ausgeschaltet. Bei aktiver Verbindung erhält das lokale Plugin die freigegebenen Charakternamen und IDs sowie je nach Modul Zähler, Fälligkeiten, Raten, Bestände oder die aktuelle Minigolfbahn. Akteninhalte, Vorlagentexte und StateV-Daten bleiben vom Plugin getrennt. Das Kopieren einer Vorlage erfolgt direkt im Browser.
 - Die App lädt die statischen Webdateien vom Host. Nur bei manueller Nutzung der StateV-Anbindung stellt sie externe API-Anfragen. Sie verwendet keine Telemetrie oder Cookies.
 - Keine externen Webfonts, CDN-Bibliotheken oder Analytics.
 - Texte werden vor dem Einfügen ins HTML escaped.

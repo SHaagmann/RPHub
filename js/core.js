@@ -402,6 +402,7 @@ function storageStatus(message='',pending=false){
 }
 function markStale(){
  stale=true;
+ window.RPDeskIntegration?.changed();
  storageStatus('In einem anderen Tab wurden Daten geändert. Speichern ist hier pausiert. Sichere eigene Änderungen per Backup und lade diesen Tab neu.');
 }
 window.addEventListener?.('storage',event=>{
@@ -454,6 +455,7 @@ function writeSnapshot(data){
  lastStored=serialized;
  unsaved=false;
  storageStatus();
+ window.RPDeskIntegration?.changed();
 }
 async function persist(){
  clearTimeout(saveTimer);saveTimer=null;
@@ -624,8 +626,38 @@ async function replaceData(data){
   for(const key of Object.keys(db))delete db[key];
   Object.assign(db,normalized);
   persistenceBlocked=false;
+  // Imported character IDs may be identical to those from a previous data set.
+  window.RPDeskIntegration?.stop();
   return db;
  });
 }
-return {CATEGORIES,TITLES,ROLE_PRESETS,roleTools,ICONS,ico,$,esc,id,today,datetimeLocal,formatDate,fmtMoney,empty,field,textareaField,btn,head,uid,THEME_PRESETS,toggleNight,hexToRgb,rgbToHex,mixColors,applyTheme,compressImage,defaultSnippetsForChar,defaultData,SCHEMA_VERSION,ENTITY_TYPES,REQUIRED_COLLECTIONS,OPTIONAL_COLLECTIONS,validImport,normalizeData,load,db,ui,persist,scheduleSave,flushSave,toast,char,toolVisible,scoped,collectionItem,entity,entityForLegacy,entityFields,entityLabel,entityDescription,visibleEntity,createEntity,updateEntity,linkEntities,unlinkRelationship,relatedEntities,searchEntities,sel,layoutBoardImages,openImageViewer,updateImageViewer,changeImageZoom,copyText,fallbackCopy,download,dataField,status,val,headlinePanel,listPane,renderDateTimeMeta,badge,replaceData};
+// No access to raw storage from the integration transport.
+function integrationProblem(){
+ if(stale)return 'conflict';
+ if(persistenceBlocked||unsaved)return 'save_failed';
+ if(saveTimer!==null||pendingWrites)return 'conflict';
+ return null;
+}
+async function saveMarker(title,guard){
+ const problem=integrationProblem();
+ if(problem)return problem;
+ try{
+  return await withStorageLock(()=>{
+   if(pendingWrites!==1||saveTimer!==null||stale||unsaved||persistenceBlocked)return 'conflict';
+   const denied=guard();
+   if(denied)return denied;
+   const event={id:uid('event'),charId:char().id,title,at:datetimeLocal(),category:'Einsatz',caseNumber:'',details:''};
+   if(db.timeline.some(item=>item.id===event.id))return 'conflict';
+   // Keep the live collections untouched until the storage write succeeds.
+   const next={...db,timeline:[...db.timeline,event],entities:structuredClone(db.entities)};
+   syncLegacyEntities(next);
+   writeSnapshot(next);
+   db.timeline=next.timeline;
+   db.entities=next.entities;
+   db.relationships=next.relationships;
+   return null;
+  });
+ }catch{return stale?'conflict':'save_failed'}
+}
+return {integrationProblem,saveMarker,CATEGORIES,TITLES,ROLE_PRESETS,roleTools,ICONS,ico,$,esc,id,today,datetimeLocal,formatDate,fmtMoney,empty,field,textareaField,btn,head,uid,THEME_PRESETS,toggleNight,hexToRgb,rgbToHex,mixColors,applyTheme,compressImage,defaultSnippetsForChar,defaultData,SCHEMA_VERSION,ENTITY_TYPES,REQUIRED_COLLECTIONS,OPTIONAL_COLLECTIONS,validImport,normalizeData,load,db,ui,persist,scheduleSave,flushSave,toast,char,toolVisible,scoped,collectionItem,entity,entityForLegacy,entityFields,entityLabel,entityDescription,visibleEntity,createEntity,updateEntity,linkEntities,unlinkRelationship,relatedEntities,searchEntities,sel,layoutBoardImages,openImageViewer,updateImageViewer,changeImageZoom,copyText,fallbackCopy,download,dataField,status,val,headlinePanel,listPane,renderDateTimeMeta,badge,replaceData};
 })();

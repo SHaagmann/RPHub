@@ -42,6 +42,7 @@ function render(){
  $('#content').innerHTML=(pages[ui.page]||pageDashboard)();
  if(editing && $('.desk-edit'))$('.desk-edit').open=true;
  layoutBoardImages();window.RPDeskPages.map?.afterRender();
+ window.RPDeskIntegration?.rendered();
 }
 function renderGlobalSearch(){
  const dialog=$('#global-search-dialog'),input=$('[data-global-search]',dialog),results=$('#global-search-results');
@@ -904,6 +905,11 @@ $('#image-viewer-stage').addEventListener('pointermove',e=>{
  else if(viewerPanStart&&(ui.viewerZoom||1)>1){ui.viewerX=e.clientX-viewerPanStart.x;ui.viewerY=e.clientY-viewerPanStart.y;updateImageViewer();e.preventDefault()}
 });
 for(const eventName of ['pointerup','pointercancel'])$('#image-viewer-stage').addEventListener(eventName,e=>{viewerPointers.delete(e.pointerId);if(viewerPointers.size<2)viewerPinchStart=0;if(!viewerPointers.size)viewerPanStart=null});
+window.RPDeskIntegration?.register({
+ setPage,openEntity,render,leaseCalc,
+ switchCharacter(id){changeCharacter(id);render()},
+ quickNote(){$('#quick-open').click()}
+});
 persist();render();
 if(navigator.serviceWorker&&location.protocol!=='file:'&&window.isSecureContext!==false){
  navigator.serviceWorker.register('./sw.js').then(registration=>{
