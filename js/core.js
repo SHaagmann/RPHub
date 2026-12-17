@@ -62,6 +62,7 @@ const btn = (action,label,cls='button-quiet',attr='')=>`<button type="button" cl
 const head = (title,description,actions='') => `<div class="page-head"><div><div class="eyebrow">RP DESK / ${esc(TITLES[ui.page]||'WORKSPACE')}</div><h1>${esc(title)}</h1><p>${description}</p></div><div class="head-actions">${actions}</div></div>`;
 const uid = (p) => `${p}-${id()}`;
 const THEME_PRESETS = [
+ { id:'desk', name:'Schreibtisch', bg:'#f7f3e9', sidebar:'#faf7ef', card:'#fffdf7', border:'#d8d2c2', accent:'#26573e' },
  { id: 'midnight', name: 'Midnight Blue', bg: '#0b1019', sidebar: '#0e1420', card: '#121b29', border: '#273448', accent: '#8aa6ff' },
  { id: 'emerald', name: 'Emerald / LSPD Green', bg: '#0b1612', sidebar: '#0e1c17', card: '#13261f', border: '#234438', accent: '#41aa5b' },
  { id: 'crimson', name: 'Crimson Wine', bg: '#180b0f', sidebar: '#200e14', card: '#29121b', border: '#482734', accent: '#f87171' },
@@ -104,10 +105,26 @@ function applyTheme(charObjOrColor){
   border = charObjOrColor.borderColor || null;
  }
 
+ const desk=THEME_PRESETS[0];
+ // Map only the previous untouched defaults. Explicit dark presets have their own card colors.
+ if(bg==='#0b1019' && !sidebar && !card && !border && accent==='#8aa6ff'){
+  bg=desk.bg;
+  accent=desk.accent;
+ }
+ const brightness=color=>hexToRgb(color).reduce((sum,v,i)=>sum+v*[.299,.587,.114][i],0);
+ const light=brightness(bg)>155;
+ root.classList.toggle('paper',light);
+ if(light){
+  sidebar ||= desk.sidebar;
+  card ||= desk.card;
+  border ||= desk.border;
+  if(brightness(accent)>135)accent=mixColors(accent,'#112218',.47);
+ }
+ root.style.setProperty('--on-accent',brightness(accent)>145?'#101924':'#fff');
  if(!sidebar) sidebar = mixColors(bg, '#ffffff', 0.04);
  if(!card) card = mixColors(bg, '#ffffff', 0.08);
  if(!border) border = mixColors(bg, '#ffffff', 0.22);
- const cardHi = mixColors(card, '#ffffff', 0.08);
+ const cardHi = mixColors(card, light?'#554824':'#ffffff', light?.06:.08);
  const topbar = mixColors(bg, '#ffffff', 0.05);
  const inputBg = mixColors(bg, '#ffffff', 0.03);
 
