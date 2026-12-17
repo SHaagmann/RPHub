@@ -105,8 +105,10 @@ test('Patientenliste speichert Geburtstage und ist nach Charakter getrennt',()=>
 test('Changelog ist ohne Charakter erreichbar und zeigt die aktuelle Version',()=>{
  const a=app();
  assert.match(a.elements['#navigation'].innerHTML,/data-nav="changelog"/);
- assert.equal(a.elements['#app-version'].textContent,'v2.5');
+ const version=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8').match(/app\.js\?v=(\d+\.\d+)/)[1];
+ assert.equal(a.elements['#app-version'].textContent,'v'+version);
  a.click('[data-nav]',{nav:'changelog'});
+ assert.equal(a.elements['#content'].innerHTML.match(/<h2>Version ([\d.]+)<\/h2>/)[1],version);
  assert.match(a.elements['#content'].innerHTML,/Version 2\.1/);
  assert.match(a.elements['#content'].innerHTML,/Version 2\.0/);
  assert.match(a.elements['#content'].innerHTML,/Changelog-Reiter sowie ein Release-Befehl/);

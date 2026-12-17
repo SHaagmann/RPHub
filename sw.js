@@ -1,5 +1,5 @@
 'use strict';
-const CACHE_NAME = 'rp-desk-static-v2.5-themes';
+const CACHE_NAME = 'rp-desk-static-v2.6-map-tools';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const SHELL_FILES = [
   './assets/vinewood.webp',
   './js/pages/summons.js',
   './app.js',
+  './js/quick.js',
+  './js/pages/addresses.js',
   './js/core.js',
   './js/pages/dashboard.js',
   './js/pages/changelog.js',

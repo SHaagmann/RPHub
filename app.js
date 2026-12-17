@@ -91,7 +91,7 @@ function changeCharacter(id){
  ui.directoryFilter='';
  ui.pendingNodeImage=null;
  ui.summonsDraft=null;
- ui.mapSelectedMarker=ui.mapSelectedShape=ui.mapEditing=ui.mapDraft=null;
+ ui.mapTarget=ui.mapJump=ui.mapSelectedMarker=ui.mapSelectedShape=ui.mapEditing=ui.mapDraft=null;
  ui.mapViewCharId=null;
  clearLeisureState();
 }
@@ -384,6 +384,17 @@ function handleForm(f){if(window.RPDeskPages.map?.handleSubmit(f))return;const k
 }
 async function handleAction(el){const action=el.dataset.action, value=el.dataset.value, itemId=el.dataset.id;
  if(action==='open-search'){openGlobalSearch();return}
+ if(action==='quick-copy'){
+  const current=char(),body=current?.dashboardNote?.trim();
+  if(!body||!toolVisible('notes'))return;
+  el.disabled=true;
+  const title=body.split(/\r?\n/,1)[0].slice(0,80);
+  db.notes.push({id:uid('note'),charId:current.id,title,body,updatedAt:new Date().toISOString()});
+  const saved=await persist();
+  $('#quick-status').textContent=saved?'Kopiert':'Nicht gespeichert';
+  if(ui.page==='notes')render();
+  return;
+ }
  if(action==='export-character'){exportCharacterBackup(char()?.id);return}
  if(action==='export-module'){exportModuleBackup($('#backup-module-select')?.value);return}
  if(action==='confirm-import-merge'){return completeBackupImport('merge')}

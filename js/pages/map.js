@@ -21,33 +21,77 @@ let viewObserver=null,raf=0,pointers=new Map(),gesture=null,viewSaveTimer=null,s
 const expandedMarkerIds=new Set();
 
 const activeCharacter=()=>char();
-const currentCalibration=()=>activeCharacter()?.mapCalibration?.transform||null;
+const currentCalibration=()=>customCalibrationValid()?activeCharacter().mapCalibration.transform:engine.standardTransform;
 const calibrationPoints=()=>Array.isArray(activeCharacter()?.mapCalibration?.points)?activeCharacter().mapCalibration.points.filter(point=>point&&['imageX','imageY','gtaX','gtaY'].every(key=>Number.isFinite(Number(point[key])))):[];
 const mapSettings=()=>activeCharacter()?.mapSettings||{};
 const mapView=()=>activeCharacter()?.mapView||{zoom:1,panX:0,panY:0};
-const allEntities=()=>db.entities.filter(item=>item.type==='location');
+const allEntities=()=>db.entities.filter(item=>item.type==='location'&&(!item.fields.expiresAt||item.fields.expiresAt>Date.now()));
+let expiryTimer;
+function scheduleExpiry(){
+ clearTimeout(expiryTimer);
+ const expired=new Set(),now=Date.now();
+ let next=Infinity;
+ for(const item of db.entities){
+  const end=item.type==='location'&&item.fields?.expiresAt;
+  if(!Number.isFinite(end)||end<=0)continue;
+  if(end<=now)expired.add(item.id);
+  else next=Math.min(next,end);
+ }
+ if(expired.size){
+  db.entities=db.entities.filter(item=>!expired.has(item.id));
+  db.relationships=db.relationships.filter(link=>!expired.has(link.sourceId)&&!expired.has(link.targetId));
+  if(expired.has(ui.mapEditing)){
+   ui.mapEditing=null;ui.mapDraft=null;
+   if(ui.page==='map'){
+    $('.map-marker-editor')?.remove();
+    toast('Der bearbeitete Marker ist abgelaufen.');
+   }
+  }
+  if(expired.has(ui.mapSelectedMarker))ui.mapSelectedMarker=null;
+  persist();
+ }
+ if(next<Infinity)expiryTimer=setTimeout(()=>{
+  scheduleExpiry();
+  if(ui.page!=='map'||!$('[data-marker-layer]'))return;
+  // Refresh only the marker UI so open forms keep their unsaved inputs.
+  const items=filteredMarkers(),selected=items.find(item=>item.id===ui.mapSelectedMarker);
+  $('.map-list-heading .badge').textContent=items.length;
+  $('[data-map-list-container]').innerHTML=markerList(items,selected);
+  $('.map-selection-panel').innerHTML=selectedDetails(selected);
+  $('[data-marker-layer]').innerHTML=markerLayer(items,selected,Number(mapView().zoom)||1,mapSettings());
+ },Math.min(next-now,2147483647));
+}
 const allMapItems=(characterId=activeCharacter()?.mapFilters?.characterId)=>{
  return allEntities().filter(item=>item.charId===null||item.charId===(characterId||activeCharacter()?.id));
 };
 const linkedItems=id=>relatedEntities(id).map(link=>link.entity);
-const category=name=>{
- const base=CATEGORIES.find(item=>item.name===name)||CATEGORIES[CATEGORIES.length-1];
- return{...base,...(activeCharacter()?.mapCategoryStyles?.[base.name]||{})};
-};
-const markerColor=item=>item.fields?.customStyle?colorValue(item.fields.color,category(item.fields.category).color):category(item.fields.category).color;
-const markerIcon=item=>item.fields?.customStyle&&item.fields.icon?item.fields.icon:category(item.fields.category).icon;
+function category(name){
+ const base=CATEGORIES.find(item=>item.name===name);
+ const style=activeCharacter()?.mapCategoryStyles?.[name];
+ const fallback=base||CATEGORIES.at(-1);
+ return {name,color:colorValue(style?.color,fallback.color),icon:ICONS.includes(style?.icon)?style.icon:fallback.icon};
+}
+function categories(includeShared=false){
+ const names=new Set(CATEGORIES.map(item=>item.name));
+ for(const name of Object.keys(activeCharacter()?.mapCategoryStyles||{}))names.add(name);
+ if(includeShared){
+  for(const item of allMapItems())if(item.fields.category)names.add(item.fields.category);
+ }
+ return [...names].map(category);
+}
+function markerStyle(item){
+ const fields=item.fields,style=category(fields.category);
+ if(!fields.customStyle&&(CATEGORIES.some(cat=>cat.name===fields.category)||activeCharacter()?.mapCategoryStyles?.[fields.category]))return style;
+ return {color:colorValue(fields.color,style.color),icon:ICONS.includes(fields.icon)?fields.icon:style.icon};
+}
 const validShapes=(items,minimum)=>Array.isArray(items)?items.filter(item=>typeof item?.id==='string'&&typeof item.name==='string'&&Array.isArray(item.points)&&item.points.length>=minimum&&item.points.every(point=>point&&Number.isFinite(Number(point.x))&&Number(point.x)>=0&&Number(point.x)<=1&&Number.isFinite(Number(point.y))&&Number(point.y)>=0&&Number(point.y)<=1)):[];
-const normalizedNumber=value=>{
- const text=String(value??'').trim();
- if(!text)return NaN;
- return Number(text.includes(',')&&!text.includes('.')?text.replace(',','.'):text);
-};
+const normalizedNumber=engine.parseCoordinate;
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const textFields=item=>{
  const fields=entityFields(item),links=linkedItems(item.id);
  return [entityLabel(item),JSON.stringify(fields),...links.map(link=>entityLabel(link)),...links.map(link=>JSON.stringify(entityFields(link)))].join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 };
-function calibrationValid(){
+function customCalibrationValid(){
  const calibration=activeCharacter()?.mapCalibration;
  if(!calibration?.transform||!Array.isArray(calibration.points)||calibration.points.length<3)return false;
  try{
@@ -57,19 +101,12 @@ function calibrationValid(){
 }
 function imagePosition(item){
  const coordinates=item.fields.coordinates;
- if(coordinates?.system==='gta'&&calibrationValid()){
+ if(coordinates?.system==='gta'){
   try{const point=engine.gtaToImage(coordinates.x,coordinates.y,currentCalibration());return point.x>=0&&point.x<=1&&point.y>=0&&point.y<=1?point:null}catch(_){return null}
  }
  if(coordinates?.system==='image'&&Number.isFinite(Number(coordinates.x))&&Number.isFinite(Number(coordinates.y)))return{x:Number(coordinates.x),y:Number(coordinates.y)};
  if(Number.isFinite(Number(item.fields.x))&&Number.isFinite(Number(item.fields.y)))return{x:Number(item.fields.x)/100,y:Number(item.fields.y)/100};
  return null;
-}
-function markerCoordinates(fields,image){
- if(fields.coordinateSystem==='gta'&&calibrationValid()){
-  const x=normalizedNumber(fields.gtaX),y=normalizedNumber(fields.gtaY);
-  if(Number.isFinite(x)&&Number.isFinite(y))return{system:'gta',x,y,...(fields.gtaZ!==''&&Number.isFinite(normalizedNumber(fields.gtaZ))?{z:normalizedNumber(fields.gtaZ)}:{})};
- }
- return{system:'image',x:image.x,y:image.y};
 }
 function coordinateText(item){
  const coordinates=item.fields.coordinates;
@@ -88,6 +125,7 @@ function mapTransforms(){
  let panX=Number(view.panX)||0,panY=Number(view.panY)||0;
  if(settings.boundaries!==false){panX=clamp(panX,-maxX,maxX);panY=clamp(panY,-maxY,maxY)}
  world.style.transform=`translate(-50%,-50%) translate(${panX}px,${panY}px) scale(${zoom})`;
+ world.style.setProperty('--map-inverse-zoom',String(1/zoom));
  const current=activeCharacter();
  if(current)current.mapView={zoom,panX,panY};
  const zoomLabel=$('[data-map-zoom-label]');if(zoomLabel)zoomLabel.textContent=`${Math.round(zoom*100)}%`;
@@ -115,6 +153,7 @@ function panTo(imageX,imageY,zoom=Number(mapView().zoom)||1){
  const stage=$('[data-map-stage]'),world=$('[data-map-world]'),current=activeCharacter();
  if(!stage||!world||!current)return false;
  const width=world.offsetWidth,height=world.offsetHeight;
+ zoom=clamp(zoom,Number(mapSettings().minZoom)||1,Number(mapSettings().maxZoom)||6);
  current.mapView={zoom,panX:(0.5-imageX)*width*zoom,panY:(0.5-imageY)*height*zoom};
  mapTransforms();persist();return true;
 }
@@ -148,8 +187,8 @@ function filteredMarkers(){
 function colorValue(value,fallback='#8aa6ff'){return /^#[0-9a-f]{6}$/i.test(String(value||''))?value:fallback}
 function markerMarkup(item,selected,zoom,settings){
  const point=imagePosition(item);if(!point)return'';
- const fields=item.fields||{},cat=category(fields.category),fixed=settings.markerScale!==false,scale=fixed?1/(Number(zoom)||1):1;
- return`<button class="map-marker ${selected?.id===item.id?'selected':''} ${fields.favorite?'is-favorite':''}" data-map-marker="${esc(item.id)}" data-map-searchable="${esc(textFields(item))}" style="left:${point.x*100}%;top:${point.y*100}%;--marker-color:${esc(markerColor(item))};--marker-scale:${scale}" title="${esc(entityLabel(item))} · ${esc(fields.category||'Sonstiges')}" aria-label="${esc(entityLabel(item))}"><span class="map-marker-glyph">${esc(markerIcon(item))}</span>${settings.labels!==false?`<span class="map-marker-label">${esc(entityLabel(item))}</span>`:''}</button>`;
+ const fields=item.fields||{},style=markerStyle(item),fixed=settings.markerScale!==false,scale=fixed?1/(Number(zoom)||1):1;
+ return`<button class="map-marker ${selected?.id===item.id?'selected':''} ${fields.favorite?'is-favorite':''}" data-map-marker="${esc(item.id)}" data-map-searchable="${esc(textFields(item))}" style="left:${point.x*100}%;top:${point.y*100}%;--marker-color:${esc(style.color)};--marker-scale:${scale}" title="${esc(entityLabel(item))} · ${esc(fields.category||'Sonstiges')}" aria-label="${esc(entityLabel(item))}"><span class="map-marker-glyph">${esc(style.icon)}</span>${settings.labels!==false?`<span class="map-marker-label">${esc(entityLabel(item))}</span>`:''}</button>`;
 }
 function polygonMarkup(areas,selected){
  return areas.filter(area=>area.visible!==false&&Array.isArray(area.points)&&area.points.length>=3).map(area=>{
@@ -174,40 +213,59 @@ function mapShapeForm(){
 function relatedOptions(type,selectedId){
  return`<option value="">Keine Verknüpfung</option>${db.entities.filter(item=>item.type===type&&(item.charId===activeCharacter()?.id||item.charId===null)).map(item=>`<option value="${esc(item.id)}" ${item.id===selectedId?'selected':''}>${esc(entityLabel(item))}</option>`).join('')}`;
 }
-function markerForm(selected,position){
+function markerForm(selected){
  const item=selected&&ui.mapEditing===selected.id?selected:null;
  if(!item&&!ui.mapDraft)return'';
- const fields=item?.fields||{},point=item?imagePosition(item):ui.mapDraft,coordinates=fields.coordinates||{},calibrated=calibrationValid(),gta=item&&coordinates.system==='gta'?coordinates:null;
+ const fields=item?.fields||{},point=item?imagePosition(item):ui.mapDraft,coordinates=fields.coordinates||{},gta=item&&coordinates.system==='gta'?coordinates:point?.gta;
  const related= item?linkedItems(item.id):[];
  const idFor=type=>related.find(link=>link.type===type)?.id||'';
  const privateSelected=item?item.charId!==null:true;
- const xValue=gta?.x??(item?point?.x*100:position?.x*100),yValue=gta?.y??(item?point?.y*100:position?.y*100);
+ const xValue=gta?.x??(point?.x*100),yValue=gta?.y??(point?.y*100);
  const selectedSystem=gta?'gta':'image';
- return`<form class="map-marker-editor panel panel-pad" data-form="map-marker" ${item?`data-id="${esc(item.id)}"`:''}><div class="panel-head"><h3>${item?'Marker bearbeiten':'Neuen Marker anlegen'}</h3><button type="button" class="icon-button" data-map-action="close-editor" aria-label="Bearbeitung schließen">×</button></div><div class="form-grid"><div class="field"><label>Titel</label><input name="title" required maxlength="120" value="${esc(fields.name||'')}"></div><div class="field"><label>Kategorie</label><select name="category">${CATEGORIES.map(value=>{const style=category(value.name);return`<option value="${esc(value.name)}" ${value.name===(fields.category||'Tatort')?'selected':''}>${esc(style.icon)} ${esc(value.name)}</option>`}).join('')}</select></div><label class="tool-setting full"><input name="customStyle" type="checkbox" ${fields.customStyle?'checked':''}> Individuelle Markerfarbe und Symbol verwenden</label><div class="field"><label>Markerfarbe</label><input name="color" type="color" value="${esc(colorValue(fields.color,category(fields.category).color))}"></div><div class="field"><label>Symbol</label><select name="icon">${ICONS.map(icon=>`<option value="${esc(icon)}" ${icon===(fields.icon||category(fields.category).icon)?'selected':''}>${esc(icon)}</option>`).join('')}</select></div>${calibrated?`<div class="field full"><label>Koordinatensystem</label><select name="coordinateSystem"><option value="image" ${selectedSystem==='image'?'selected':''}>Bildposition (%)</option><option value="gta" ${selectedSystem==='gta'?'selected':''}>GTA-X/Y (kalibriert)</option></select></div>`:''}<div class="field"><label data-map-coordinate-label="x">${gta?'GTA-X':'Bild-X (%)'}</label><input name="x" inputmode="decimal" value="${Number.isFinite(Number(xValue))?esc(Number(xValue).toFixed(3)):''}" required></div><div class="field"><label data-map-coordinate-label="y">${gta?'GTA-Y':'Bild-Y (%)'}</label><input name="y" inputmode="decimal" value="${Number.isFinite(Number(yValue))?esc(Number(yValue).toFixed(3)):''}" required></div>${calibrated?`<div class="field"><label>GTA-Z (optional)</label><input name="z" inputmode="decimal" value="${esc(gta?.z??'')}"></div>`:''}<div class="field"><label>Datum / Uhrzeit</label><input name="eventDate" type="datetime-local" value="${esc(fields.eventDate||'')}"></div><div class="field"><label>Sichtbarkeit</label><select name="visibility"><option value="private" ${privateSelected?'selected':''}>Privat – nur dieser Charakter</option><option value="shared" ${!privateSelected?'selected':''}>Gemeinsam – alle Charaktere</option></select></div>${['case','vehicle','person','organization','event','board'].map(type=>`<div class="field"><label>${({case:'Ermittlungsakte',vehicle:'Fahrzeug',person:'Person',organization:'Gruppierung',event:'Timeline-Ereignis',board:'Pinnwand'})[type]}</label><select name="link-${type}">${relatedOptions(type,idFor(type))}</select></div>`).join('')}<div class="field full"><label>Beschreibung</label><textarea name="description" rows="3" maxlength="1200">${esc(fields.description||'')}</textarea></div></div><p class="hint">${calibrated?'GTA-Koordinaten können anhand deiner gespeicherten Kalibrierung verwendet werden.':'Keine gültige Kalibrierung: Marker werden ausschließlich mit Bildkoordinaten gespeichert.'}</p><div class="form-actions"><button class="button">${item?'Änderungen speichern':'Marker anlegen'}</button>${item?`<button type="button" class="button button-quiet" data-map-action="map-duplicate" data-id="${esc(item.id)}">Duplizieren</button>`:''}<button type="button" class="button button-quiet" data-map-action="cancel-edit">Abbrechen</button></div></form>`;
+ return`<form class="map-marker-editor panel panel-pad" data-form="map-marker" ${item?`data-id="${esc(item.id)}"`:''}><div class="panel-head"><h3>${item?'Marker bearbeiten':'Neuen Marker anlegen'}</h3><button type="button" class="icon-button" data-map-action="close-editor" aria-label="Bearbeitung schließen">×</button></div><div class="form-grid"><div class="field"><label>Titel</label><input name="title" required maxlength="120" value="${esc(fields.name||'')}"></div><label class="field">Gültigkeit<select name="duration">${fields.expiresAt?`<option value="keep">Bis ${esc(new Date(fields.expiresAt).toLocaleString('de-DE'))}</option>`:''}<option value="0">Dauerhaft</option><option value="15">15 Minuten</option><option value="60">1 Stunde</option><option value="360">6 Stunden</option><option value="1440">24 Stunden</option></select></label><div class="field"><label>Kategorie</label><select name="category">${categories(true).map(value=>`<option value="${esc(value.name)}" ${value.name===(fields.category||'Tatort')?'selected':''}>${esc(value.icon)} ${esc(value.name)}</option>`).join('')}</select></div><label class="tool-setting full"><input name="customStyle" type="checkbox" ${fields.customStyle?'checked':''}> Individuelle Markerfarbe und Symbol verwenden</label><div class="field"><label>Markerfarbe</label><input name="color" type="color" value="${esc(colorValue(fields.color,category(fields.category).color))}"></div><div class="field"><label>Symbol</label><select name="icon">${ICONS.map(icon=>`<option value="${esc(icon)}" ${icon===(fields.icon||category(fields.category).icon)?'selected':''}>${esc(icon)}</option>`).join('')}</select></div><div class="field full"><label>Koordinatensystem</label><select name="coordinateSystem"><option value="image" ${selectedSystem==='image'?'selected':''}>Bildposition (%)</option><option value="gta" ${selectedSystem==='gta'?'selected':''}>GTA-X/Y (${customCalibrationValid()?'eigene Kalibrierung':'Standard, ca.'})</option></select></div><div class="field"><label data-map-coordinate-label="x">${gta?'GTA-X':'Bild-X (%)'}</label><input name="x" inputmode="decimal" value="${Number.isFinite(Number(xValue))?esc(Number(xValue).toFixed(3)):''}" required></div><div class="field"><label data-map-coordinate-label="y">${gta?'GTA-Y':'Bild-Y (%)'}</label><input name="y" inputmode="decimal" value="${Number.isFinite(Number(yValue))?esc(Number(yValue).toFixed(3)):''}" required></div><div class="field"><label>GTA-Z (optional)</label><input name="z" inputmode="decimal" value="${esc(gta?.z??'')}"></div><div class="field"><label>Datum / Uhrzeit</label><input name="eventDate" type="datetime-local" value="${esc(fields.eventDate||'')}"></div><div class="field"><label>Sichtbarkeit</label><select name="visibility"><option value="private" ${privateSelected?'selected':''}>Privat – nur dieser Charakter</option><option value="shared" ${!privateSelected?'selected':''}>Gemeinsam – alle Charaktere</option></select></div>${['case','vehicle','person','organization','event','board'].map(type=>`<div class="field"><label>${({case:'Ermittlungsakte',vehicle:'Fahrzeug',person:'Person',organization:'Gruppierung',event:'Timeline-Ereignis',board:'Pinnwand'})[type]}</label><select name="link-${type}">${relatedOptions(type,idFor(type))}</select></div>`).join('')}<div class="field full"><label>Beschreibung</label><textarea name="description" rows="3" maxlength="1200">${esc(fields.description||'')}</textarea></div></div><p class="hint">GTA-X/Y oder Bildposition in Prozent eingeben. Temporäre Marker und ihre Verknüpfungen werden nach Ablauf gelöscht.</p><div class="form-actions"><button class="button">${item?'Änderungen speichern':'Marker anlegen'}</button>${item?`<button type="button" class="button button-quiet" data-map-action="map-duplicate" data-id="${esc(item.id)}">Duplizieren</button>`:''}<button type="button" class="button button-quiet" data-map-action="cancel-edit">Abbrechen</button></div></form>`;
 }
 function markerList(items,selected){
  if(!items.length)return empty('Keine Marker für diese Filter. Setze einen Marker oder ändere die Filter.');
- return`<div class="map-marker-list">${items.map(item=>`<button class="map-list-item ${selected?.id===item.id?'selected':''}" data-map-list="${esc(item.id)}" data-map-searchable="${esc(textFields(item))}"><span class="map-list-symbol" style="--marker-color:${esc(markerColor(item))}">${esc(markerIcon(item))}</span><span class="map-list-text"><strong>${esc(entityLabel(item))}</strong><small>${esc(item.fields.category||'Sonstiges')} · ${esc(coordinateText(item))}${item.fields.eventDate?` · ${esc(formatDate(item.fields.eventDate,true))}`:''}</small></span>${item.fields.favorite?'<span class="map-favorite-mark">★</span>':''}</button>`).join('')}</div>`;
+ return`<div class="map-marker-list">${items.map(item=>{const style=markerStyle(item);return`<button class="map-list-item ${selected?.id===item.id?'selected':''}" data-map-list="${esc(item.id)}" data-map-searchable="${esc(textFields(item))}"><span class="map-list-symbol" style="--marker-color:${esc(style.color)}">${esc(style.icon)}</span><span class="map-list-text"><strong>${esc(entityLabel(item))}</strong><small>${item.fields.expiresAt?'⏱ bis '+esc(new Date(item.fields.expiresAt).toLocaleString('de-DE'))+' · ':''}${esc(item.fields.category||'Sonstiges')} · ${esc(coordinateText(item))}${item.fields.eventDate?` · ${esc(formatDate(item.fields.eventDate,true))}`:''}</small></span>${item.fields.favorite?'<span class="map-favorite-mark">★</span>':''}</button>`}).join('')}</div>`;
 }
 function selectedDetails(selected){
  if(!selected)return'<p class="hint">Wähle einen Marker aus der Karte oder Liste aus.</p>';
  const fields=selected.fields||{},links=linkedItems(selected.id);
- return`<div class="map-detail"><div class="panel-head"><div><h3>${esc(entityLabel(selected))}</h3><span class="badge">${esc(fields.category||'Sonstiges')}</span></div><button class="button button-quiet button-small" data-map-action="close-details">Schließen</button></div><p>${esc(fields.description||'Keine Beschreibung')}</p><dl><dt>Position</dt><dd>${esc(coordinateText(selected))}</dd><dt>Datum</dt><dd>${esc(formatDate(fields.eventDate,true))}</dd><dt>Charakter</dt><dd>${esc(db.characters.find(item=>item.id===selected.charId)?.name||'Gemeinsam')}</dd></dl>${links.length?`<div class="map-links"><strong>Verknüpfte Datensätze</strong>${links.map(item=>`<button class="button-link" data-open-entity="${esc(item.id)}">${esc(entityLabel(item))} · ${esc(item.type)}</button>`).join('')}</div>`:''}<div class="form-actions"><button class="button button-quiet" data-map-action="map-edit" data-id="${esc(selected.id)}">Bearbeiten</button><button class="button button-quiet" data-map-action="map-copy-coordinates" data-id="${esc(selected.id)}">Koordinaten kopieren</button><button class="button button-quiet" data-map-action="map-center" data-id="${esc(selected.id)}">Zentrieren</button><button class="button button-quiet" data-map-action="map-duplicate" data-id="${esc(selected.id)}">Duplizieren</button><button class="button button-quiet" data-map-action="map-favorite" data-id="${esc(selected.id)}">${fields.favorite?'Favorit entfernen':'Favorisieren'}</button><button class="button button-quiet" data-map-action="map-hide" data-id="${esc(selected.id)}">${fields.hidden?'Einblenden':'Ausblenden'}</button><button class="button button-danger" data-map-action="map-delete" data-id="${esc(selected.id)}">Löschen</button></div></div>`;
+ return`<div class="map-detail"><div class="panel-head"><div><h3>${esc(entityLabel(selected))}</h3><span class="badge">${esc(fields.category||'Sonstiges')}</span></div><button class="button button-quiet button-small" data-map-action="close-details">Schließen</button></div><p>${esc(fields.description||'Keine Beschreibung')}</p><dl><dt>Position</dt><dd>${esc(coordinateText(selected))}</dd>${fields.expiresAt?`<dt>Gültig bis</dt><dd>${esc(new Date(fields.expiresAt).toLocaleString('de-DE'))}</dd>`:''}<dt>Datum</dt><dd>${esc(formatDate(fields.eventDate,true))}</dd><dt>Charakter</dt><dd>${esc(db.characters.find(item=>item.id===selected.charId)?.name||'Gemeinsam')}</dd></dl>${links.length?`<div class="map-links"><strong>Verknüpfte Datensätze</strong>${links.map(item=>`<button class="button-link" data-open-entity="${esc(item.id)}">${esc(entityLabel(item))} · ${esc(item.type)}</button>`).join('')}</div>`:''}<div class="form-actions"><button class="button button-quiet" data-map-action="map-edit" data-id="${esc(selected.id)}">Bearbeiten</button><button class="button button-quiet" data-map-action="map-copy-coordinates" data-id="${esc(selected.id)}">Koordinaten kopieren</button><button class="button button-quiet" data-map-action="map-center" data-id="${esc(selected.id)}">Zentrieren</button><button class="button button-quiet" data-map-action="map-duplicate" data-id="${esc(selected.id)}">Duplizieren</button><button class="button button-quiet" data-map-action="map-favorite" data-id="${esc(selected.id)}">${fields.favorite?'Favorit entfernen':'Favorisieren'}</button><button class="button button-quiet" data-map-action="map-hide" data-id="${esc(selected.id)}">${fields.hidden?'Einblenden':'Ausblenden'}</button><button class="button button-danger" data-map-action="map-delete" data-id="${esc(selected.id)}">Löschen</button></div></div>`;
 }
 function shapeLists(){
  const current=activeCharacter(),areas=validShapes(current?.mapAreas,3),routes=validShapes(current?.mapRoutes,2),selectedId=ui.mapSelectedShape;
  return`${areas.length?`<div class="map-shape-list"><strong>Gebiete</strong>${areas.map(item=>`<div class="map-list-item"><button class="map-list-text" data-map-shape-select="${esc(item.id)}"><strong>${esc(item.name)}</strong><small>${item.points.length} Eckpunkte · ${item.visible===false?'ausgeblendet':'sichtbar'}</small></button><button class="button button-quiet button-small" data-map-action="shape-visibility" data-kind="area" data-id="${esc(item.id)}">${item.visible===false?'Anzeigen':'Ausblenden'}</button><button class="button button-quiet button-small" data-map-action="shape-edit" data-kind="area" data-id="${esc(item.id)}">${selectedId===item.id&&ui.mapVertexEdit?'Fertig':'Eckpunkte'}</button><button class="button button-danger button-small" data-map-action="shape-delete" data-kind="area" data-id="${esc(item.id)}" aria-label="Gebiet löschen">×</button></div>${selectedId===item.id&&ui.mapVertexEdit?`<ol>${item.points.map((point,index)=>`<li>Eckpunkt ${index+1} <button class="button-link" data-map-action="vertex-delete" data-kind="area" data-id="${esc(item.id)}" data-index="${index}">Entfernen</button></li>`).join('')}<li class="hint">Auf die Karte klicken, um einen Eckpunkt hinzuzufügen; Griffe ziehen, um Punkte zu verschieben.</li></ol>`:''}`).join('')}</div>`:''}${routes.length?`<div class="map-shape-list"><strong>Routen</strong>${routes.map(item=>`<div class="map-list-item"><button class="map-list-text" data-map-shape-select="${esc(item.id)}"><strong>${esc(item.name)}</strong><small>${item.points.length} Punkte · ${item.visible===false?'ausgeblendet':'sichtbar'}</small></button><button class="button button-quiet button-small" data-map-action="shape-visibility" data-kind="route" data-id="${esc(item.id)}">${item.visible===false?'Anzeigen':'Ausblenden'}</button><button class="button button-quiet button-small" data-map-action="shape-edit" data-kind="route" data-id="${esc(item.id)}">${selectedId===item.id&&ui.mapVertexEdit?'Fertig':'Punkte'}</button><button class="button button-danger button-small" data-map-action="shape-delete" data-kind="route" data-id="${esc(item.id)}" aria-label="Route löschen">×</button></div>${selectedId===item.id&&ui.mapVertexEdit?`<ol>${item.points.map((point,index)=>`<li>Routenpunkt ${index+1} <button class="button-link" data-map-action="vertex-delete" data-kind="route" data-id="${esc(item.id)}" data-index="${index}">Entfernen</button></li>`).join('')}<li class="hint">Auf die Karte klicken, um einen Punkt hinzuzufügen; Griffe ziehen, um Punkte zu verschieben.</li></ol>`:''}`).join('')}</div>`:''}`;
 }
 function calibrationPanel(){
- const current=activeCharacter(),calibration=current?.mapCalibration,points=calibrationPoints(),valid=calibrationValid();
- return`<details class="map-tools-panel"><summary>Kalibrierung & Koordinaten</summary><div class="map-tools-content"><p class="hint">${valid?'Kalibrierung aktiv. GTA-Koordinaten werden aus den Referenzpunkten berechnet.':'Keine gültige Kalibrierung. Es werden nur Bildkoordinaten verwendet; es sind keine Referenzwerte vorgegeben.'}</p><div class="form-actions"><button class="button ${ui.mapCalibrationMode?'':'button-quiet'}" data-map-action="calibration-mode">${ui.mapCalibrationMode?'Kalibrierungsmodus aktiv':'Referenzpunkt auf Karte setzen'}</button><button class="button button-quiet" data-map-action="calibration-fit" ${points.length<3?'disabled':''}>Kalibrierung berechnen</button><button class="button button-danger button-small" data-map-action="calibration-reset" ${points.length?'':'disabled'}>Zurücksetzen</button></div>${ui.mapPendingReference?`<form data-form="map-reference" class="map-reference-form"><p>Bildposition ${(ui.mapPendingReference.x*100).toFixed(2)}%, ${(ui.mapPendingReference.y*100).toFixed(2)}%</p><div class="form-grid"><div class="field"><label>GTA-X (bekannter Referenzwert)</label><input name="gtaX" inputmode="decimal" required></div><div class="field"><label>GTA-Y (bekannter Referenzwert)</label><input name="gtaY" inputmode="decimal" required></div></div><div class="form-actions"><button class="button button-small">Referenzpunkt speichern</button><button type="button" class="button button-quiet" data-map-action="reference-cancel">Abbrechen</button></div></form>`:''}${points.length?`<ol class="map-reference-list">${points.map((point,index)=>`<li><span>Bild ${(Number(point.imageX)*100).toFixed(2)}%, ${(Number(point.imageY)*100).toFixed(2)}% → GTA ${Number(point.gtaX).toFixed(2)}, ${Number(point.gtaY).toFixed(2)}</span><button class="button-link" data-map-action="reference-delete" data-index="${index}" aria-label="Referenzpunkt entfernen">Entfernen</button></li>`).join('')}</ol>`:''}${valid?`<div class="notice mt-12">Kalibrierungsabweichung an den ${points.length} Referenzpunkten: durchschnittlich ${calibration.transform.meanError.toFixed(2)}, maximal ${calibration.transform.maxError.toFixed(2)} GTA-Einheiten.</div><form data-form="map-test-point" class="map-test-point"><strong>Testpunkt prüfen</strong><div class="form-grid"><div class="field"><label>GTA-X</label><input name="gtaX" inputmode="decimal" required></div><div class="field"><label>GTA-Y</label><input name="gtaY" inputmode="decimal" required></div><div class="field"><label>Erwartetes Bild-X (%)</label><input name="imageX" inputmode="decimal" required></div><div class="field"><label>Erwartetes Bild-Y (%)</label><input name="imageY" inputmode="decimal" required></div></div><button class="button button-small">Testabweichung berechnen</button>${ui.mapTestError!==undefined?`<p class="hint">Abweichung: ${Number(ui.mapTestError).toFixed(2)} Bild-Prozentpunkte.</p>`:''}</form>`:''}</div></details>`;
+ const current=activeCharacter(),calibration=current?.mapCalibration,points=calibrationPoints(),valid=customCalibrationValid();
+ return`<details class="map-tools-panel"><summary>Kalibrierung & Koordinaten</summary><div class="map-tools-content"><p class="hint">${valid?'Kalibrierung aktiv. GTA-Koordinaten werden aus den Referenzpunkten berechnet.':'GTA-V-Standard aktiv (Näherung). Für eine genauere Zuordnung mindestens drei eigene Referenzpunkte setzen und die Kalibrierung berechnen.'}</p><div class="form-actions"><button class="button ${ui.mapCalibrationMode?'':'button-quiet'}" data-map-action="calibration-mode">${ui.mapCalibrationMode?'Kalibrierungsmodus aktiv':'Referenzpunkt auf Karte setzen'}</button><button class="button button-quiet" data-map-action="calibration-fit" ${points.length<3?'disabled':''}>Kalibrierung berechnen</button><button class="button button-danger button-small" data-map-action="calibration-reset" ${points.length?'':'disabled'}>Zurücksetzen</button></div>${ui.mapPendingReference?`<form data-form="map-reference" class="map-reference-form"><p>Bildposition ${(ui.mapPendingReference.x*100).toFixed(2)}%, ${(ui.mapPendingReference.y*100).toFixed(2)}%</p><div class="form-grid"><div class="field"><label>GTA-X (bekannter Referenzwert)</label><input name="gtaX" inputmode="decimal" required></div><div class="field"><label>GTA-Y (bekannter Referenzwert)</label><input name="gtaY" inputmode="decimal" required></div></div><div class="form-actions"><button class="button button-small">Referenzpunkt speichern</button><button type="button" class="button button-quiet" data-map-action="reference-cancel">Abbrechen</button></div></form>`:''}${points.length?`<ol class="map-reference-list">${points.map((point,index)=>`<li><span>Bild ${(Number(point.imageX)*100).toFixed(2)}%, ${(Number(point.imageY)*100).toFixed(2)}% → GTA ${Number(point.gtaX).toFixed(2)}, ${Number(point.gtaY).toFixed(2)}</span><button class="button-link" data-map-action="reference-delete" data-index="${index}" aria-label="Referenzpunkt entfernen">Entfernen</button></li>`).join('')}</ol>`:''}${valid?`<div class="notice mt-12">Kalibrierungsabweichung an den ${points.length} Referenzpunkten: durchschnittlich ${calibration.transform.meanError.toFixed(2)}, maximal ${calibration.transform.maxError.toFixed(2)} GTA-Einheiten.</div>`:''}<form data-form="map-test-point"  class="map-test-point"><strong>Testpunkt prüfen</strong><div class="form-grid"><div class="field"><label>GTA-X</label><input name="gtaX" inputmode="decimal" required></div><div class="field"><label>GTA-Y</label><input name="gtaY" inputmode="decimal" required></div><div class="field"><label>Erwartetes Bild-X (%)</label><input name="imageX" inputmode="decimal" required></div><div class="field"><label>Erwartetes Bild-Y (%)</label><input name="imageY" inputmode="decimal" required></div></div><button class="button button-small">Testabweichung berechnen</button>${ui.mapTestError!==undefined?`<p class="hint">Abweichung: ${Number(ui.mapTestError).toFixed(2)} Bild-Prozentpunkte.</p>`:''}</form></div></details>`;
 }
 function settingsPanel(){
  const settings=mapSettings(),current=activeCharacter();
- return`<details class="map-tools-panel"><summary>Karteneinstellungen</summary><div class="map-tools-content"><form data-form="map-settings"><div class="form-grid"><div class="field"><label>Markergröße</label><input name="markerSize" type="range" min="18" max="48" value="${clamp(Number(settings.markerSize)||28,18,48)}"></div><label class="tool-setting"><input name="labels" type="checkbox" ${settings.labels===false?'':'checked'}> Beschriftungen anzeigen</label><label class="tool-setting"><input name="markerScale" type="checkbox" ${settings.markerScale===false?'':'checked'}> Markergröße beim Zoomen konstant halten</label><label class="tool-setting"><input name="showCoordinates" type="checkbox" ${settings.showCoordinates===false?'':'checked'}> Koordinatenanzeige</label><label class="tool-setting"><input name="animations" type="checkbox" ${settings.animations===false?'':'checked'}> Animationen aktivieren</label><label class="tool-setting"><input name="boundaries" type="checkbox" ${settings.boundaries===false?'':'checked'}> Kartenbewegung begrenzen</label><label class="tool-setting"><input name="cluster" type="checkbox" ${settings.cluster===false?'':'checked'}> Marker bei hoher Dichte bündeln</label><div class="field"><label>Polygon-Transparenz</label><input name="areaOpacity" type="range" min="0.05" max="0.8" step="0.05" value="${clamp(Number(settings.areaOpacity)||0.25,0.05,0.8)}"></div><div class="field"><label>Routenstärke</label><input name="routeWidth" type="range" min="1" max="16" value="${clamp(Number(settings.routeWidth)||4,1,16)}"></div><div class="field"><label>Zoomgeschwindigkeit</label><input name="zoomSpeed" type="range" min="0.05" max="0.5" step="0.05" value="${clamp(Number(settings.zoomSpeed)||0.15,0.05,0.5)}"></div><div class="field"><label>Minimaler Zoom</label><input name="minZoom" type="number" min="0.5" max="1" step="0.1" value="${clamp(Number(settings.minZoom)||1,0.5,1)}"></div><div class="field"><label>Maximaler Zoom</label><input name="maxZoom" type="number" min="2" max="12" value="${clamp(Number(settings.maxZoom)||6,2,12)}"></div><div class="field"><label>Hintergrundfarbe</label><input name="background" type="color" value="${esc(colorValue(settings.background,'#101722'))}"></div></div><details class="map-category-settings"><summary>Kategorienfarben & Symbole</summary><div class="map-category-grid">${CATEGORIES.map((item,index)=>{const style=category(item.name);return`<div class="map-category-style"><strong>${esc(item.name)}</strong><label>Farbe <input name="categoryColor${index}" type="color" value="${esc(colorValue(style.color,item.color))}"></label><label>Symbol <select name="categoryIcon${index}">${ICONS.map(icon=>`<option value="${esc(icon)}" ${icon===style.icon?'selected':''}>${esc(icon)}</option>`).join('')}</select></label></div>`}).join('')}</div></details><div class="form-actions"><button class="button button-small">Einstellungen speichern</button><button type="button" class="button button-quiet button-small" data-map-action="view-reset">Kartenausschnitt zurücksetzen</button></div></form><p class="hint">Einstellungen werden nur lokal im Profil von ${esc(current?.name||'diesem Charakter')} gespeichert.</p></div></details>`;
+ return`<details class="map-tools-panel"><summary>Karteneinstellungen</summary><div class="map-tools-content"><form data-form="map-settings"><div class="form-grid"><div class="field"><label>Markergröße</label><input name="markerSize" type="range" min="18" max="48" value="${clamp(Number(settings.markerSize)||28,18,48)}"></div><label class="tool-setting"><input name="labels" type="checkbox" ${settings.labels===false?'':'checked'}> Beschriftungen anzeigen</label><label class="tool-setting"><input name="markerScale" type="checkbox" ${settings.markerScale===false?'':'checked'}> Markergröße beim Zoomen konstant halten</label><label class="tool-setting"><input name="showCoordinates" type="checkbox" ${settings.showCoordinates===false?'':'checked'}> Koordinatenanzeige</label><label class="tool-setting"><input name="animations" type="checkbox" ${settings.animations===false?'':'checked'}> Animationen aktivieren</label><label class="tool-setting"><input name="boundaries" type="checkbox" ${settings.boundaries===false?'':'checked'}> Kartenbewegung begrenzen</label><label class="tool-setting"><input name="cluster" type="checkbox" ${settings.cluster===false?'':'checked'}> Marker bei hoher Dichte bündeln</label><div class="field"><label>Polygon-Transparenz</label><input name="areaOpacity" type="range" min="0.05" max="0.8" step="0.05" value="${clamp(Number(settings.areaOpacity)||0.25,0.05,0.8)}"></div><div class="field"><label>Routenstärke</label><input name="routeWidth" type="range" min="1" max="16" value="${clamp(Number(settings.routeWidth)||4,1,16)}"></div><div class="field"><label>Zoomgeschwindigkeit</label><input name="zoomSpeed" type="range" min="0.05" max="0.5" step="0.05" value="${clamp(Number(settings.zoomSpeed)||0.15,0.05,0.5)}"></div><div class="field"><label>Minimaler Zoom</label><input name="minZoom" type="number" min="0.5" max="1" step="0.1" value="${clamp(Number(settings.minZoom)||1,0.5,1)}"></div><div class="field"><label>Maximaler Zoom</label><input name="maxZoom" type="number" min="2" max="12" value="${clamp(Number(settings.maxZoom)||6,2,12)}"></div><div class="field"><label>Hintergrundfarbe</label><input name="background" type="color" value="${esc(colorValue(settings.background,'#101722'))}"></div></div><details class="map-category-settings"><summary>Kategorienfarben & Symbole</summary><div class="map-category-grid">${categories().map((item,index)=>`<div class="map-category-style"><strong>${esc(item.name)}</strong><label>Farbe <input name="categoryColor${index}" type="color" value="${esc(item.color)}"></label><label>Symbol <select name="categoryIcon${index}">${ICONS.map(icon=>`<option value="${esc(icon)}" ${icon===item.icon?'selected':''}>${esc(icon)}</option>`).join('')}</select></label></div>`).join('')}</div></details><div class="form-actions"><button class="button button-small">Einstellungen speichern</button><button type="button" class="button button-quiet button-small" data-map-action="view-reset">Kartenausschnitt zurücksetzen</button></div></form><p class="hint">Einstellungen werden nur lokal im Profil von ${esc(current?.name||'diesem Charakter')} gespeichert.</p></div></details>`;
 }
 function visibleCharacterOptions(selected){
  return`<option value="">Alle Charaktere</option>${db.characters.map(item=>`<option value="${esc(item.id)}" ${item.id===selected?'selected':''}>${esc(item.name)}</option>`).join('')}`;
+}
+function showTarget(x,y,label){
+ ui.mapTarget={x,y,label};
+ const pin=$('.address-pin');
+ pin.hidden=false;pin.style.left=x*100+'%';pin.style.top=y*100+'%';
+ $('[data-address-label]').textContent=label;
+ panTo(x,y,Math.max(5,mapView().zoom||1));
+ $('[data-map-stage]').scrollIntoView({block:'nearest'});
+}
+function addressMatches(query){
+ const clean=value=>value.toLowerCase().replace(/[^a-z0-9]/g,'');
+ const key=clean(query);
+ if(!key)return [];
+ return Object.keys(window.RPAddresses).filter(name=>clean(name).includes(key))
+  .sort((a,b)=>Number(clean(b).startsWith(key))-Number(clean(a).startsWith(key))||a.localeCompare(b)).slice(0,10);
+}
+function markerLayer(items,selected,zoom,settings){
+ const mapItems=items.filter(item=>!item.fields.hidden);
+ return mapItems.length>400&&settings.cluster!==false?clusteredMarkerMarkup(mapItems,selected,zoom,settings):mapItems.map(item=>markerMarkup(item,selected,zoom,settings)).join('');
 }
 function pageMap(){
  const current=activeCharacter();
@@ -220,18 +278,21 @@ function pageMap(){
  const selectedShape=[...allAreas,...allRoutes].find(item=>item.id===ui.mapSelectedShape)||null;
  const zoom=Number(mapView().zoom)||1;
  const drawing=ui.mapDrawing;
- const mapItems=items.filter(item=>!item.fields.hidden);
- const markersHtml=mapItems.length>400&&settings.cluster!==false?clusteredMarkerMarkup(mapItems,selected,zoom,settings):mapItems.map(item=>markerMarkup(item,selected,zoom,settings)).join('');
  const mapMode=ui.mapAddMode?'marker':drawing?.type|| (ui.mapCalibrationMode?'calibration':'pan');
  return`<div class="rp-map-page ${settings.animations===false?'map-no-animations':''}">
   ${head('GTA-V-Karte','Lokale Karte mit Kalibrierung, Ermittlungsmarkern, Gebieten und Routen.',`<button class="button button-quiet" data-map-action="export">Karten-Backup exportieren</button><button class="button button-quiet" data-map-action="import">Karten-Backup importieren</button><button class="button button-quiet" data-map-action="fullscreen">Vollbild</button>`)}
   <input type="file" accept=".json,application/json" data-map-import hidden>
   <div class="map-coordinate-tools panel panel-pad">
-   <form data-form="map-jump" class="map-coordinate-form"><span class="map-tool-title">Zu Koordinaten springen</span>
-    <div class="field"><label>GTA-X</label><input name="gtaX" inputmode="decimal" placeholder="${calibrationValid()?'z. B. 100,5':'Kalibrierung erforderlich'}" ${calibrationValid()?'':'disabled'} required></div>
-    <div class="field"><label>GTA-Y</label><input name="gtaY" inputmode="decimal" placeholder="${calibrationValid()?'z. B. -250,25':'Kalibrierung erforderlich'}" ${calibrationValid()?'':'disabled'} required></div>
-    <button class="button button-small" ${calibrationValid()?'':'disabled'}>Springen</button>
-    <button type="button" class="button button-quiet button-small" data-map-action="coordinate-marker" ${calibrationValid()?'':'disabled'}>Marker dort anlegen</button>
+   <form class="map-coordinate-form" data-form="map-address">
+   <label class="field"><span>PLZ oder Straße</span><input name="address" data-address list="address-options" required autocomplete="off" placeholder="8016 oder Sinner Street"></label>
+   <datalist id="address-options"></datalist>
+   <button class="button button-small">Auf Karte zeigen</button>
+   </form>
+   <form data-form="map-jump" class="map-coordinate-form"><span class="map-tool-title">${customCalibrationValid()?'Eigene Kalibrierung':'GTA-V-Standard (ca.)'}</span>
+    <div class="field"><label>GTA-X</label><input name="gtaX" inputmode="decimal" value="${esc(ui.mapJump?.x??'')}" placeholder="z. B. 100,5" required></div>
+    <div class="field"><label>GTA-Y</label><input name="gtaY" inputmode="decimal" value="${esc(ui.mapJump?.y??'')}" placeholder="z. B. -250,25" required></div>
+    <button class="button button-small">Springen</button>
+    <button type="button" class="button button-quiet button-small" data-map-action="coordinate-marker">Marker dort anlegen</button>
    </form>
    <div class="map-quick-controls"><label>Filter-Charakter<select class="control" data-map-character>${visibleCharacterOptions(filters.characterId||'')}</select></label>
     <button class="button button-quiet button-small" data-map-action="favorite-filter">${filters.favoritesOnly?'Alle Marker':'Favoriten'}</button>
@@ -246,13 +307,13 @@ function pageMap(){
    <aside class="map-sidebar panel panel-pad">
     <div class="map-filter-stack">
      <label class="field"><span>Suche</span><input class="search-field" type="search" data-map-search value="${esc(filters.query||'')}" placeholder="Titel, Akte, Kennzeichen, Person …"></label>
-     <label class="field"><span>Kategorie</span><select class="control" data-map-category><option value="">Alle Kategorien</option>${CATEGORIES.map(item=>`<option value="${esc(item.name)}" ${item.name===filters.category?'selected':''}>${esc(item.icon)} ${esc(item.name)}</option>`).join('')}</select></label>
+     <label class="field"><span>Kategorie</span><select class="control" data-map-category><option value="">Alle Kategorien</option>${categories(true).map(item=>`<option value="${esc(item.name)}" ${item.name===filters.category?'selected':''}>${esc(item.icon)} ${esc(item.name)}</option>`).join('')}</select></label>
      <label class="field"><span>Gruppierung</span><select class="control" data-map-group><option value="">Alle Gruppierungen</option>${db.entities.filter(item=>item.type==='organization'&&(item.charId===current.id||item.charId===null)).map(item=>`<option value="${esc(item.id)}" ${item.id===filters.groupId?'selected':''}>${esc(entityLabel(item))}</option>`).join('')}</select></label>
      <label class="field"><span>Sichtbarkeit</span><select class="control" data-map-owner><option value="" ${!filters.owner?'selected':''}>Eigene & gemeinsame</option><option value="mine" ${filters.owner==='mine'?'selected':''}>Nur eigener Charakter</option><option value="shared" ${filters.owner==='shared'?'selected':''}>Nur gemeinsam</option></select></label>
      <div class="field-row"><label class="field"><span>Ab Datum</span><input class="control" type="date" data-map-date-from value="${esc(filters.dateFrom||'')}"></label><label class="field"><span>Bis Datum</span><input class="control" type="date" data-map-date-to value="${esc(filters.dateTo||'')}"></label></div>
     </div>
     <div class="map-list-heading"><strong>Marker</strong><span class="badge">${items.length}</span></div>
-    ${markerList(items,selected)}${shapeLists()}
+    <div data-map-list-container>${markerList(items,selected)}</div>${shapeLists()}
     <section class="map-selection-panel">${selectedDetails(selected)}</section>
    </aside>
    <main class="map-main">
@@ -265,13 +326,22 @@ function pageMap(){
        ${drawing?`<polyline class="map-drawing-line" points="${drawing.points.map(point=>`${point.x*1000},${point.y*1000}`).join(' ')}" fill="${drawing.type==='area'?'#ab70e833':'none'}" stroke="#f8fafc" stroke-width="3" stroke-dasharray="10 8" vector-effect="non-scaling-stroke"/>`:''}
        ${ui.mapCalibrationMode?calibrationPoints().map(point=>`<circle class="map-reference-dot" cx="${Number(point.imageX)*1000}" cy="${Number(point.imageY)*1000}" r="10"/>`).join(''):''}
       </svg>
-      ${markersHtml}${ui.mapDraft?`<span class="map-draft-dot" style="left:${ui.mapDraft.x*100}%;top:${ui.mapDraft.y*100}%"></span>`:''}
+      <span class="address-pin" ${ui.mapTarget?`style="left:${ui.mapTarget.x*100}%;top:${ui.mapTarget.y*100}%"`:'hidden'}><span data-address-label aria-live="polite">${esc(ui.mapTarget?.label||'')}</span></span>
+      <div data-marker-layer>${markerLayer(items,selected,zoom,settings)}</div>${ui.mapDraft?`<span class="map-draft-dot" style="left:${ui.mapDraft.x*100}%;top:${ui.mapDraft.y*100}%"></span>`:''}
      </div>
      <div class="map-zoom-controls"><button class="icon-button" data-map-action="zoom-in" aria-label="Vergrößern">+</button><button class="icon-button" data-map-action="zoom-out" aria-label="Verkleinern">−</button><button class="icon-button" data-map-action="zoom-reset" aria-label="Ansicht anpassen">⌂</button><label class="map-zoom-range"><span data-map-zoom-label>${Math.round(zoom*100)}%</span><input type="range" min="${Number(settings.minZoom)||1}" max="${Number(settings.maxZoom)||6}" step="0.1" value="${zoom}" data-map-zoom-input aria-label="Kartenzoom"></label></div>
      <div class="map-stage-notice" data-map-image-notice hidden>Das Kartenbild <code>assets/los-santos-custom.png</code> konnte nicht geladen werden. Die Kartendaten bleiben gespeichert.</div>
     </div>
-    <footer class="map-statusbar" ${settings.showCoordinates===false?'hidden':''}><span data-map-coordinates>Bild-X — · Bild-Y —</span><span>Zoom <strong data-map-zoom-label>${Math.round(zoom*100)}%</strong></span><span>Modus <strong>${esc(mapMode)}</strong></span><span>Kalibrierung <strong>${calibrationValid()?'aktiv':'nicht eingerichtet'}</strong></span></footer>
-    ${mapShapeForm()}${markerForm(selected,ui.mapDraft)}${calibrationPanel()}${settingsPanel()}
+    <footer class="map-statusbar" ${settings.showCoordinates===false?'hidden':''}><span data-map-coordinates>Bild-X — · Bild-Y —</span><span>Zoom <strong data-map-zoom-label>${Math.round(zoom*100)}%</strong></span><span>Modus <strong>${esc(mapMode)}</strong></span><span>Kalibrierung <strong>${customCalibrationValid()?'eigene':'Standard (ca.)'}</strong></span></footer>
+    ${mapShapeForm()}${markerForm(selected)}${calibrationPanel()}
+    <details class="map-tools-panel"><summary>Eigene Marker-Kategorie</summary>
+     <form data-form="map-category-create" class="map-tools-content">
+      <label class="field">Name<input required name="name" maxlength="40"></label>
+      <label class="field">Farbe<input type="color" name="color" value="#008e83"></label>
+      <label class="field">Symbol<select name="icon">${ICONS.map(icon=>`<option>${icon}</option>`).join('')}</select></label>
+      <button class="button button-small">Kategorie anlegen</button>
+     </form>
+    </details>${settingsPanel()}
    </main>
   </div>
  </div>`;
@@ -288,6 +358,7 @@ function clusteredMarkerMarkup(items,selected,zoom,settings){
  }).join('');
 }
 function rerender(){
+ scheduleExpiry();
  const content=$('#content');if(!content)return;
  content.innerHTML=pageMap();
  mapTransforms();
@@ -317,7 +388,7 @@ function updateMapSearch(){
 function updateCoordinates(clientX,clientY){
  const point=pointFromClient(clientX,clientY);if(!point)return;
  const image=$('[data-map-image]'),width=image?.naturalWidth||6144,height=image?.naturalHeight||9216;
- const coordinate=calibrationValid()?engine.imageToGta(point.x,point.y,currentCalibration()):null;
+ const coordinate=engine.imageToGta(point.x,point.y,currentCalibration());
  const output=$('[data-map-coordinates]');
  if(output)output.textContent=coordinate?`GTA X ${coordinate.x.toFixed(2)} · Y ${coordinate.y.toFixed(2)} · Bild ${Math.round(point.x*width)}, ${Math.round(point.y*height)}`:`Bild X ${(point.x*100).toFixed(2)}% · Y ${(point.y*100).toFixed(2)}% · ${Math.round(point.x*width)}, ${Math.round(point.y*height)}`;
 }
@@ -331,28 +402,63 @@ function readForm(form){
  const values=new FormData(form),get=name=>values.get(name);
  return{get,values};
 }
-function handleSubmit(form){
+function handleSubmit(form,createMarker=false){
  if(!form?.dataset?.form?.startsWith('map-'))return false;
  const kind=form.dataset.form,{get}=readForm(form),current=activeCharacter();
  try{
+  if(kind==='map-address'){
+   const query=String(get('address')||'').trim(),matches=addressMatches(query);
+   const name=matches.find(value=>value.toLowerCase()===query.toLowerCase())||(matches.length===1&& !/^\d+$/.test(query)?matches[0]:null);
+   if(!name){toast(matches.length?'Bitte einen Vorschlag auswählen.':'Keine passende Kartenbeschriftung gefunden.',true);return true}
+   const [px,py]=window.RPAddresses[name],x=px/6144,y=py/9216;
+   $('[data-address]').value=name;
+   showTarget(x,y,name);
+   return true;
+  }
+  if(kind==='map-category-create'){
+   const name=String(get('name')||'').trim(),icon=get('icon');
+   if(!name||name.length>40||Object.hasOwn(Object.prototype,name)||categories().some(c=>c.name.toLowerCase()===name.toLowerCase())){
+    toast('Bitte einen neuen Kategorienamen mit bis zu 40 Zeichen wählen.',true);return true;
+   }
+   current.mapCategoryStyles={...current.mapCategoryStyles,[name]:{color:colorValue(get('color')),icon:ICONS.includes(icon)?icon:'●'}};
+   save();
+   // Only update category controls, preserving any marker currently being typed.
+   const markerSelect=$('.map-marker-editor select[name="category"]');
+   if(markerSelect?.options){
+    const option=new Option(category(name).icon+' '+name,name);
+    markerSelect.add(option);markerSelect.value=name;
+    $('[data-map-category]').add(option.cloneNode(true));
+    form.reset();form.closest('details').open=false;
+    markerSelect.focus();
+    $('[data-form="map-settings"]').closest('details').outerHTML=settingsPanel();
+   }else rerender();
+   return true;
+  }
   if(kind==='map-marker'){
    if(!current){toast('Erstelle zuerst einen Charakter.',true);return true}
    const title=String(get('title')||'').trim(),categoryName=String(get('category')||'Sonstiges'),x=normalizedNumber(get('x')),y=normalizedNumber(get('y'));
    if(!title||!Number.isFinite(x)||!Number.isFinite(y)){toast('Bitte Titel und gültige Kartenkoordinaten eingeben.',true);return true}
    const old=form.dataset.id?entity(form.dataset.id):null;
-   const wantsGta=calibrationValid()&&get('coordinateSystem')==='gta';
+   if(form.dataset.id&&(!old||old.type!=='location'||(old.fields.expiresAt&&old.fields.expiresAt<=Date.now()))){
+    toast('Dieser Marker ist abgelaufen oder wurde gelöscht.',true);closeEditor();return true;
+   }
+   const wantsGta=get('coordinateSystem')==='gta';
+   const z=normalizedNumber(get('z'));
+   if(wantsGta&&String(get('z')??'').trim()&&!Number.isFinite(z)){toast('Bitte einen gültigen GTA-Z-Wert eingeben.',true);return true}
    let image;
    if(wantsGta){image=engine.gtaToImage(x,y,currentCalibration());if(image.x<0||image.x>1||image.y<0||image.y>1){toast('Die GTA-Koordinaten liegen außerhalb der Karte.',true);return true}}
    else{
     image={x:x/100,y:y/100};
     if(image.x<0||image.x>1||image.y<0||image.y>1){toast('Bildkoordinaten müssen zwischen 0 und 100 Prozent liegen.',true);return true}
    }
-   const coordinateSystem=wantsGta?'gta':'image';
+   const duration=Number(get('duration'));
+   const expiresAt=get('duration')==='keep'?old?.fields.expiresAt:([15,60,360,1440].includes(duration)?Date.now()+duration*60000:null);
+   const style=category(categoryName),customStyle=get('customStyle')==='on';
    const fields={
-    name:title,category:categoryName,description:String(get('description')||'').trim(),
-    color:colorValue(get('color'),category(categoryName).color),icon:String(get('icon')||category(categoryName).icon),customStyle:get('customStyle')==='on',
+    expiresAt,name:title,category:categoryName,description:String(get('description')||'').trim(),
+    color:customStyle?colorValue(get('color'),style.color):style.color,icon:customStyle?String(get('icon')||style.icon):style.icon,customStyle,
     eventDate:String(get('eventDate')||''),visibility:get('visibility')==='shared'?'shared':'private',
-    coordinates:coordinateSystem==='gta'?markerCoordinates({coordinateSystem:'gta',gtaX:x,gtaY:y,gtaZ:get('z')},image):{system:'image',x:image.x,y:image.y},
+    coordinates:wantsGta?{system:'gta',x,y,...(Number.isFinite(z)?{z}:{})}:{system:'image',...image},
     x:image.x*100,y:image.y*100,
     ...(old?{favorite:Boolean(old.fields.favorite),hidden:Boolean(old.fields.hidden)}:{})
    };
@@ -367,12 +473,17 @@ function handleSubmit(form){
    ui.mapSelectedMarker=marker.id;ui.mapEditing=null;ui.mapDraft=null;save();rerender();return true;
   }
   if(kind==='map-jump'){
-   if(!calibrationValid()){toast('Für GTA-Koordinaten ist zuerst eine gültige Kalibrierung mit drei Referenzpunkten erforderlich.',true);return true}
    const x=normalizedNumber(get('gtaX')),y=normalizedNumber(get('gtaY'));
    if(!Number.isFinite(x)||!Number.isFinite(y)){toast('Bitte gültige GTA-X- und GTA-Y-Werte eingeben. Komma oder Punkt sind als Dezimaltrennzeichen erlaubt.',true);return true}
    const point=engine.gtaToImage(x,y,currentCalibration());
    if(point.x<0||point.x>1||point.y<0||point.y>1){toast('Diese Koordinaten liegen außerhalb des Kartenbilds.',true);return true}
-   ui.mapJump={x,y};ui.mapDraft=null;ui.mapSelectedMarker=null;panTo(point.x,point.y);save();rerender();return true;
+   ui.mapJump={x,y};
+   if(createMarker){
+    ui.mapTarget=null;ui.mapDraft={...point,gta:{x,y}};ui.mapEditing=null;ui.mapSelectedMarker=null;
+    panTo(point.x,point.y,Math.max(4,mapView().zoom||1));rerender();
+    $('.map-marker-editor input[name="title"]')?.focus?.();
+   }else showTarget(point.x,point.y,`GTA X ${x} · Y ${y}`);
+   return true;
   }
   if(kind==='map-reference'){
    const point=ui.mapPendingReference,x=normalizedNumber(get('gtaX')),y=normalizedNumber(get('gtaY'));
@@ -392,7 +503,7 @@ function handleSubmit(form){
    if(!drawing||!name||drawing.points.length<(drawing.type==='area'?3:2)){toast('Bitte Namen und ausreichend Kartenpunkte angeben.',true);return true}
    const collection=drawing.type==='area'?'mapAreas':'mapRoutes';
    current[collection]=current[collection]||[];
-   current[collection].push({id:rp.uid(drawing.type),name,description:String(get('description')||''),color:colorValue(get('color')),points:drawing.points.map(point=>{const gta=calibrationValid()?engine.imageToGta(point.x,point.y,currentCalibration()):null;return{...point,...(gta?{gtaX:gta.x,gtaY:gta.y}:{})}}),visible:true,...(drawing.type==='area'?{opacity:clamp(Number(get('opacity'))||mapSettings().areaOpacity||0.25,0.05,0.8)}:{width:clamp(Number(get('width'))||mapSettings().routeWidth||4,1,16)})});
+   current[collection].push({id:rp.uid(drawing.type),name,description:String(get('description')||''),color:colorValue(get('color')),points:drawing.points.map(point=>{const gta=engine.imageToGta(point.x,point.y,currentCalibration());return{...point,...(gta?{gtaX:gta.x,gtaY:gta.y}:{})}}),visible:true,...(drawing.type==='area'?{opacity:clamp(Number(get('opacity'))||mapSettings().areaOpacity||0.25,0.05,0.8)}:{width:clamp(Number(get('width'))||mapSettings().routeWidth||4,1,16)})});
    ui.mapDrawing=null;ui.mapSelectedShape=current[collection].at(-1).id;save();rerender();return true;
   }
   if(kind==='map-settings'){
@@ -405,7 +516,7 @@ function handleSubmit(form){
     zoomSpeed:clamp(Number(get('zoomSpeed'))||0.15,0.05,0.5),minZoom:clamp(Number(get('minZoom'))||1,0.5,1),
     maxZoom:clamp(Number(get('maxZoom'))||6,2,12),background:colorValue(get('background'),'#101722')
    };
-   current.mapCategoryStyles=Object.fromEntries(CATEGORIES.map((item,index)=>[item.name,{color:colorValue(get(`categoryColor${index}`),item.color),icon:ICONS.includes(String(get(`categoryIcon${index}`)))?String(get(`categoryIcon${index}`)):item.icon}]));
+   current.mapCategoryStyles=Object.fromEntries(categories().map((item,index)=>[item.name,{color:colorValue(get(`categoryColor${index}`),item.color),icon:ICONS.includes(String(get(`categoryIcon${index}`)))?String(get(`categoryIcon${index}`)):item.icon}]));
    current.mapDataVersion=1;
    save();rerender();return true;
   }
@@ -431,7 +542,7 @@ function exportMap(){
   mapDataVersion:1,categoryStyles:JSON.parse(JSON.stringify(current.mapCategoryStyles||{})),markers,
   relationships:db.relationships.filter(link=>markerIds.has(link.sourceId)||markerIds.has(link.targetId)).map(link=>JSON.parse(JSON.stringify(link))),
   areas:JSON.parse(JSON.stringify(current.mapAreas||[])),routes:JSON.parse(JSON.stringify(current.mapRoutes||[])),
-  calibration:JSON.parse(JSON.stringify(current.mapCalibration||null)),settings:JSON.parse(JSON.stringify(current.mapSettings||{})),
+  calibration:customCalibrationValid()?JSON.parse(JSON.stringify(current.mapCalibration)):null,settings:JSON.parse(JSON.stringify(current.mapSettings||{})),
   filters:JSON.parse(JSON.stringify(current.mapFilters||{})),view:JSON.parse(JSON.stringify(current.mapView||{}))
  };
  download(`rp-desk-karte-${current.name.replace(/[^a-z0-9_-]/gi,'-')}-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(backup,null,2),'application/json');
@@ -439,14 +550,26 @@ function exportMap(){
 }
 function validMapImport(data){
  if(!data||data.format!=='rp-desk-map'||data.version!==1||!Array.isArray(data.markers)||!Array.isArray(data.areas)||!Array.isArray(data.routes)||(data.relationships!==undefined&&!Array.isArray(data.relationships)))return false;
- const validPoint=point=>point&&Number.isFinite(Number(point.x))&&Number.isFinite(Number(point.y))&&Number(point.x)>=0&&Number(point.x)<=1&&Number(point.y)>=0&&Number(point.y)<=1;
- if(!data.markers.every(item=>item?.type==='location'&&typeof item.id==='string'&&item.id&&item.fields&&typeof item.fields.name==='string'&&(
-  (['image','gta'].includes(item.fields.coordinates?.system)&&Number.isFinite(Number(item.fields.coordinates.x))&&Number.isFinite(Number(item.fields.coordinates.y)))||
-  (Number.isFinite(Number(item.fields.x))&&Number.isFinite(Number(item.fields.y))&&Number(item.fields.x)>=0&&Number(item.fields.x)<=100&&Number(item.fields.y)>=0&&Number(item.fields.y)<=100)
-  )))return false;
+ if(data.categoryStyles!=null&&(
+  typeof data.categoryStyles!=='object'||Array.isArray(data.categoryStyles)||
+  Object.entries(data.categoryStyles).some(([name,style])=>!name.trim()||name.length>40||Object.hasOwn(Object.prototype,name)||!ICONS.includes(style?.icon)||!colorValue(style?.color,null))
+ ))return false;
+ if(data.markers.some(item=>{
+  const end=item?.fields?.expiresAt;
+  return end!=null&&(!Number.isSafeInteger(end)||end<=0||end>8640000000000000);
+ }))return false;
+ const numeric=value=>typeof value==='number'?Number.isFinite(value):typeof value==='string'&&value.trim()!==''&&Number.isFinite(Number(value));
+ const validPoint=point=>point&&numeric(point.x)&&numeric(point.y)&&point.x>=0&&point.x<=1&&point.y>=0&&point.y<=1;
+ if(!data.markers.every(item=>{
+  if(item?.type!=='location'||typeof item.id!=='string'||!item.id||typeof item.fields?.name!=='string')return false;
+  const {coordinates,x,y}=item.fields;
+  if(!coordinates)return numeric(x)&&numeric(y)&&x>=0&&x<=100&&y>=0&&y<=100;
+  if(coordinates.system==='image')return validPoint(coordinates);
+  return coordinates.system==='gta'&&numeric(coordinates.x)&&numeric(coordinates.y)&&(coordinates.z==null||numeric(coordinates.z));
+ }))return false;
  if(!data.areas.every(item=>typeof item?.id==='string'&&typeof item.name==='string'&&Array.isArray(item.points)&&item.points.length>=3&&item.points.every(validPoint)))return false;
  if(!data.routes.every(item=>typeof item?.id==='string'&&typeof item.name==='string'&&Array.isArray(item.points)&&item.points.length>=2&&item.points.every(validPoint)))return false;
- if(data.calibration&&(!Array.isArray(data.calibration.points)||data.calibration.points.length<3||data.calibration.points.some(point=>!['imageX','imageY','gtaX','gtaY'].every(key=>Number.isFinite(Number(point[key]))))))return false;
+ if(data.calibration&&(!Array.isArray(data.calibration.points)||data.calibration.points.length<3||data.calibration.points.some(point=>!['imageX','imageY','gtaX','gtaY'].every(key=>numeric(point?.[key])))))return false;
  const ids=[...data.markers,...data.areas,...data.routes].map(item=>item.id),relationshipIds=(data.relationships||[]).map(item=>item.id);
  if(new Set(ids).size!==ids.length||new Set(relationshipIds).size!==relationshipIds.length)return false;
  return(data.relationships||[]).every(link=>typeof link.id==='string'&&typeof link.sourceId==='string'&&typeof link.targetId==='string'&&typeof link.type==='string');
@@ -459,11 +582,12 @@ async function importMap(file){
   if(!validMapImport(incoming))throw new Error('Ungültiges Karten-Backup oder inkompatibles Format.');
   const current=activeCharacter(),existingById=new Map(db.entities.map(item=>[item.id,item])),existingIds=new Set(existingById.keys());
   for(const marker of incoming.markers){const match=existingById.get(marker.id);if(match&&match.type!=='location')throw new Error(`Die Marker-ID „${marker.id}“ ist bereits durch einen anderen Datensatz belegt.`)}
-  const added=incoming.markers.filter(item=>!existingIds.has(item.id)).map(item=>({...item,charId:item.charId===null?null:current.id}));
+  const expiredIds=new Set(incoming.markers.filter(item=>item.fields.expiresAt&&item.fields.expiresAt<=Date.now()&&!existingIds.has(item.id)).map(item=>item.id));
+  const added=incoming.markers.filter(item=>!existingIds.has(item.id)&&!expiredIds.has(item.id)).map(item=>({...item,charId:item.charId===null?null:current.id}));
   const allIds=new Set([...existingIds,...incoming.markers.map(item=>item.id)]);
   const existingRelationshipIds=new Set(db.relationships.map(item=>item.id));
   for(const link of incoming.relationships||[])if(!allIds.has(link.sourceId)||!allIds.has(link.targetId))throw new Error(`Verknüpfung „${link.id}“ verweist auf einen nicht vorhandenen Datensatz.`);
-  const newRelationships=(incoming.relationships||[]).filter(link=>!existingRelationshipIds.has(link.id)).map(link=>({...link}));
+  const newRelationships=(incoming.relationships||[]).filter(link=>!existingRelationshipIds.has(link.id)&&!expiredIds.has(link.sourceId)&&!expiredIds.has(link.targetId)).map(link=>({...link}));
   const nextAreas=[...(current.mapAreas||[]),...incoming.areas.filter(item=>!(current.mapAreas||[]).some(existingItem=>existingItem.id===item.id))];
   const nextRoutes=[...(current.mapRoutes||[]),...incoming.routes.filter(item=>!(current.mapRoutes||[]).some(existingItem=>existingItem.id===item.id))];
   const nextCalibration=incoming.calibration?{points:incoming.calibration.points,transform:engine.fitAffine(incoming.calibration.points)}:current.mapCalibration;
@@ -477,7 +601,7 @@ async function importMap(file){
   if(incoming.settings)current.mapSettings=incoming.settings;
   if(incoming.filters)current.mapFilters=incoming.filters;
   if(incoming.view)current.mapView=incoming.view;
-  if(incoming.categoryStyles)current.mapCategoryStyles=incoming.categoryStyles;
+  if(incoming.categoryStyles)current.mapCategoryStyles={...current.mapCategoryStyles,...incoming.categoryStyles};
   if(!await persist()){
    db.entities=previousEntities;db.relationships=previousRelationships;
    for(const[key,state]of Object.entries(previousMapState)){if(state.exists)current[key]=state.value;else delete current[key]}
@@ -497,15 +621,12 @@ function handleAction(button){
  if(action==='zoom-in'||action==='zoom-out'){
   const stage=$('[data-map-stage]');if(stage){const rect=stage.getBoundingClientRect(),view=mapView(),step=Number(mapSettings().zoomSpeed)||0.15;zoomAt(rect.left+rect.width/2,rect.top+rect.height/2,(Number(view.zoom)||1)*(1+(action==='zoom-in'?step:-step)))}return true;
  }
- if(action==='zoom-reset'||action==='view-reset'){current.mapView={zoom:1,panX:0,panY:0};mapTransforms();save();return true}
+ if(action==='zoom-reset'||action==='view-reset'){ui.mapTarget=null;$('.address-pin').hidden=true;current.mapView={zoom:1,panX:0,panY:0};mapTransforms();save();return true}
  if(action==='fullscreen')return true;
  if(action==='favorite-filter'){current.mapFilters={...(current.mapFilters||{}),favoritesOnly:!current.mapFilters?.favoritesOnly};rerender();return true}
  if(action==='hidden-filter'){current.mapFilters={...(current.mapFilters||{}),includeHidden:!current.mapFilters?.includeHidden};rerender();return true}
  if(action==='edit-toggle'){ui.mapEditMode=!ui.mapEditMode;rerender();return true}
- if(action==='coordinate-marker'){
-  const coordinates=ui.mapJump,point=coordinates&&engine.gtaToImage(coordinates.x,coordinates.y,currentCalibration());
-  if(point){ui.mapDraft=point;ui.mapEditing=null;panTo(point.x,point.y);rerender()}return true;
- }
+ if(action==='coordinate-marker')return handleSubmit(button.closest('form'),true);
  if(action==='close-editor'||action==='cancel-edit'){closeEditor();return true}
  if(action==='close-details'){ui.mapSelectedMarker=null;ui.mapDetailsClosed=true;rerender();return true}
  if(action==='marker-add'){ui.mapAddMode=!ui.mapAddMode;ui.mapDraft=null;ui.mapEditing=null;rerender();return true}
@@ -531,7 +652,7 @@ function handleAction(button){
  if(action==='reference-delete'){
   const points=current.mapCalibration?.points||[];points.splice(Number(button.dataset.index),1);delete current.mapCalibration.transform;delete current.mapCalibration.meanError;delete current.mapCalibration.maxError;save();rerender();return true;
  }
- if(action==='calibration-reset'){if(confirm('Alle gespeicherten Referenzpunkte und die GTA-Kalibrierung entfernen?')){current.mapCalibration={points:[]};save();rerender()}return true}
+ if(action==='calibration-reset'){if(confirm('Alle gespeicherten Referenzpunkte und die GTA-Kalibrierung entfernen?')){delete current.mapCalibration;ui.mapTestError=undefined;ui.mapPendingReference=null;save();rerender()}return true}
  if(action==='calibration-fit'){
   try{
    const points=current.mapCalibration?.points||[],transform=engine.fitAffine(points);
@@ -569,9 +690,9 @@ function handleClick(event){
   const point=pointFromClient(event.clientX,event.clientY);if(!point)return true;
   if(ui.mapCalibrationMode){ui.mapPendingReference=point;rerender();return true}
   if(ui.mapDrawing){ui.mapDrawing.points.push(point);rerender();return true}
-  if(ui.mapAddMode){ui.mapDraft=point;ui.mapEditing=null;ui.mapAddMode=false;rerender();return true}
+  if(ui.mapAddMode){ui.mapDraft=point;ui.mapEditing=null;ui.mapAddMode=false;ui.mapTarget=null;rerender();$('.map-marker-editor input[name="title"]')?.focus?.();return true}
   const shape=[...(activeCharacter().mapAreas||[]),...(activeCharacter().mapRoutes||[])].find(item=>item.id===ui.mapSelectedShape);
-  if(shape){const gta=calibrationValid()?engine.imageToGta(point.x,point.y,currentCalibration()):null;shape.points.push({...point,...(gta?{gtaX:gta.x,gtaY:gta.y}:{})});save();rerender()}
+  if(shape){const gta=engine.imageToGta(point.x,point.y,currentCalibration());shape.points.push({...point,...(gta?{gtaX:gta.x,gtaY:gta.y}:{})});save();rerender()}
   return true;
  }
  const marker=event.target.closest?.('[data-map-marker]');if(marker){ui.mapSelectedMarker=marker.dataset.mapMarker;ui.mapDetailsClosed=false;ui.mapSelectedShape=null;ui.mapEditing=null;rerender();return true}
@@ -585,6 +706,10 @@ function handleClick(event){
 function handleInput(event){
  if(ui.page!=='map')return false;
  const target=event.target;
+ if(target.matches?.('[data-address]')){
+  $('#address-options').innerHTML=addressMatches(target.value).map(name=>`<option value="${esc(name)}"></option>`).join('');
+  return true;
+ }
  if(target.matches?.('[data-map-search]')){
   const current=activeCharacter();current.mapFilters={...(current.mapFilters||{}),query:target.value};updateMapSearch();return true;
  }
@@ -623,6 +748,7 @@ function handlePointerDown(event){
  const stage=event.target.closest?.('[data-map-stage]');if(!stage)return false;
  const vertex=event.target.closest?.('[data-map-vertex]'),marker=event.target.closest?.('[data-map-marker]');
  if(ui.mapAddMode||ui.mapCalibrationMode||ui.mapDrawing)return true;
+ if(event.target.closest?.('.map-zoom-controls')||(!ui.mapEditMode&&marker))return true;
  pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
  stage.setPointerCapture?.(event.pointerId);
  if(pointers.size===2){
@@ -658,7 +784,7 @@ function handlePointerMove(event){
  }else if(point&&gesture.type==='marker'){
   ui.mapDragPosition=point;const marker=Array.from(document.querySelectorAll('[data-map-marker]')).find(item=>item.dataset.mapMarker===gesture.id);if(marker){marker.style.left=`${point.x*100}%`;marker.style.top=`${point.y*100}%`}
  }else if(point&&gesture.type==='vertex'){
-  const shape=[...(activeCharacter().mapAreas||[]),...(activeCharacter().mapRoutes||[])].find(item=>item.id===gesture.id);if(shape?.points[gesture.index]){const gta=calibrationValid()?engine.imageToGta(point.x,point.y,currentCalibration()):null;shape.points[gesture.index]={...point,...(gta?{gtaX:gta.x,gtaY:gta.y}:{})};const overlay=$('.map-overlay');if(overlay){const selected=[...(activeCharacter().mapAreas||[]),...(activeCharacter().mapRoutes||[])].find(item=>item.id===ui.mapSelectedShape);overlay.innerHTML=`<defs><marker id="map-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker></defs>${polygonMarkup(activeCharacter().mapAreas||[],selected)}${routeMarkup(activeCharacter().mapRoutes||[],selected)}`}}
+  const shape=[...(activeCharacter().mapAreas||[]),...(activeCharacter().mapRoutes||[])].find(item=>item.id===gesture.id);if(shape?.points[gesture.index]){const gta=engine.imageToGta(point.x,point.y,currentCalibration());shape.points[gesture.index]={...point,...(gta?{gtaX:gta.x,gtaY:gta.y}:{})};const overlay=$('.map-overlay');if(overlay){const selected=[...(activeCharacter().mapAreas||[]),...(activeCharacter().mapRoutes||[])].find(item=>item.id===ui.mapSelectedShape);overlay.innerHTML=`<defs><marker id="map-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker></defs>${polygonMarkup(activeCharacter().mapAreas||[],selected)}${routeMarkup(activeCharacter().mapRoutes||[],selected)}`}}
  }
  event.preventDefault();return true;
 }
@@ -671,7 +797,7 @@ function handlePointerUp(event){
  if(completed.moved||completed.type==='vertex'){suppressMapClick=true;setTimeout(()=>{suppressMapClick=false},0)}
  if(completed.type==='marker'&&ui.mapDragPosition){
   const item=entity(completed.id),point=ui.mapDragPosition;
-  if(item){const previous=item.fields.coordinates||{},gta=previous.system==='gta'&&calibrationValid()?engine.imageToGta(point.x,point.y,currentCalibration()):null;item.fields.coordinates=gta?{system:'gta',...gta,...(Number.isFinite(Number(previous.z))?{z:Number(previous.z)}:{})}:{system:'image',x:point.x,y:point.y};item.fields.x=point.x*100;item.fields.y=point.y*100;item.updatedAt=new Date().toISOString();save();rerender()}
+  if(item){const previous=item.fields.coordinates||{},gta=previous.system==='gta'?engine.imageToGta(point.x,point.y,currentCalibration()):null;item.fields.coordinates=gta?{system:'gta',...gta,...(Number.isFinite(Number(previous.z))?{z:Number(previous.z)}:{})}:{system:'image',x:point.x,y:point.y};item.fields.x=point.x*100;item.fields.y=point.y*100;item.updatedAt=new Date().toISOString();save();rerender()}
   ui.mapDragPosition=null;
  }else if(completed.type==='vertex'||(completed.type==='pan'&&completed.moved)){save()}
  return true;
@@ -702,7 +828,7 @@ function handleKeydown(event){
   event.preventDefault();scheduleTransform();scheduleViewSave();return true;
  }
  if(['+','=','-','0'].includes(event.key)){
-  if(event.key==='0'){currentCharacter().mapView={zoom:1,panX:0,panY:0};scheduleTransform();scheduleViewSave()}
+  if(event.key==='0'){ui.mapTarget=null;$('.address-pin').hidden=true;activeCharacter().mapView={zoom:1,panX:0,panY:0};scheduleTransform();scheduleViewSave()}
   else{const rect=stage.getBoundingClientRect(),factor=Number(mapSettings().zoomSpeed)||0.15;zoomAt(rect.left+rect.width/2,rect.top+rect.height/2,(Number(mapView().zoom)||1)*(event.key==='-'?1-factor:1+factor))}
   event.preventDefault();return true;
  }
@@ -715,5 +841,5 @@ function init(){
 function readMapBackup(file){return importMap(file)}
 
 init();
-return{pageMap,afterRender(){if(ui.page==='map'){mapTransforms();syncMarkerSize();attachImageHooks()}},handleSubmit,handleAction,handleClick,handleInput,handleChange,handlePointerDown,handlePointerMove,handlePointerUp,handleWheel,handleDoubleClick,handleKeydown,readMapBackup,fitAffine:engine.fitAffine};
+return{pageMap,afterRender(){scheduleExpiry();if(ui.page==='map'){mapTransforms();syncMarkerSize();attachImageHooks()}},handleSubmit,handleAction,handleClick,handleInput,handleChange,handlePointerDown,handlePointerMove,handlePointerUp,handleWheel,handleDoubleClick,handleKeydown,readMapBackup,fitAffine:engine.fitAffine};
 })();

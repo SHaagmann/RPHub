@@ -68,7 +68,14 @@ function gtaToImage(gtaX,gtaY,transform){
  return {x:(transform.e*dx-transform.b*dy)/determinant,y:(transform.a*dy-transform.d*dx)/determinant};
 }
 
-const api={fitAffine,imageToGta,gtaToImage};
+// Approximate north-up alignment of los-santos-custom.png (768 × 1152 preview).
+// Del Perro pier tip (~196,823), Bolingbroke (~500,496), Paleto PD (~306,202).
+const standardTransform=Object.freeze({a:9000,b:0,c:-4160,d:0,e:-13500,f:8410});
+function parseCoordinate(value){
+ const text=String(value??'').trim();
+ return /^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(text)?Number(text.replace(',','.')):NaN;
+}
+const api={standardTransform,parseCoordinate,fitAffine,imageToGta,gtaToImage};
 root.RPDeskMapEngine=api;
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

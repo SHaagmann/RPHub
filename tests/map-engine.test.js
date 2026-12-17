@@ -44,3 +44,17 @@ test('Zusätzliche Referenzpunkte werden in die Ausgleichsrechnung einbezogen',(
  assert.ok(Math.abs(point.x-50.02)<0.1);
  assert.ok(Math.abs(point.y-80)<1e-8);
 });
+
+test('Standardkarte trifft bekannte Orte annähernd und erhält die GTA-Achsen',()=>{
+ const {standardTransform:t,parseCoordinate}=require('../js/pages/map-engine.js');
+ for(const [x,y,u,v] of [[-1850,-1230,196,823],[1690,2580,500,496],[-445,6015,306,202]]){
+  const point=gtaToImage(x,y,t);
+  assert.ok(Math.hypot(point.x*768-u,point.y*1152-v)<13);
+  const back=imageToGta(point.x,point.y,t);
+  assert.ok(Math.hypot(back.x-x,back.y-y)<1e-8);
+ }
+ assert.ok(gtaToImage(5000,0,t).x>1);
+ assert.ok(gtaToImage(0,8500,t).y<0);
+ assert.equal(parseCoordinate(' -0,25 '),-.25);
+ for(const value of ['','0x12','1,2.3','Infinity',null])assert.ok(Number.isNaN(parseCoordinate(value)));
+});
