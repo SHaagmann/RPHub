@@ -761,3 +761,16 @@ h1,h2,.dashboard-widget-head h3,.wordmark,.desk-intro p,.monogram{font-family:va
  .sv-page .button-small{min-height:36px}
  .sv-tabs{gap:6px}
 }
+
+/* Stream Deck */
+#desk-session:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px clamp(14px,3vw,54px);background:var(--accent-dim);border-bottom:1px solid var(--border);font-size:13px;font-weight:600}
+#desk-stop{flex:none}
+.deck-settings{overflow-wrap:anywhere}
+.deck-settings fieldset{margin:18px 0 0;padding:0;border:0;min-width:0}
+.deck-settings summary{cursor:pointer;font-size:14px;font-weight:600}
+.deck-settings details .tool-settings{margin-top:14px}
+.deck-settings .form-actions{align-items:center}
+#desk-ids{margin-top:18px}
+#desk-ids .line-item{flex-wrap:wrap}
+#desk-ids input{width:min(100%,26rem);font:12px monospace}
+@media print{#desk-session:not([hidden]){display:none}}
