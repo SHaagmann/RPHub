@@ -27,6 +27,7 @@ function tab(storage = new Map(), locks = navigator.locks) {
     return elements.get(key);
   }
   const context = vm.createContext({
+    FormData: class extends Map {constructor(form){super(Object.entries(form.fields))}},
     Blob, URL: {createObjectURL(blob){downloads.push(blob);return "blob:test"}},
     crypto: webcrypto, console, navigator: {locks}, scrollTo(){}, addEventListener: listen,
     setTimeout(){return 1}, clearTimeout(){},
@@ -42,7 +43,7 @@ function tab(storage = new Map(), locks = navigator.locks) {
     const target = {dataset, matches(){return false}, closest: key => key === selector ? target : null};
     return emit('click', {target});
   }
-  return {downloads, api: context.RPDesk, select, classes, emit, storage,
+  return {downloads, map:context.RPDeskPages.map, api: context.RPDesk, select, classes, emit, storage,
     nav: nav => click('[data-nav]', {nav}),
     open: openEntity => click('[data-open-entity]', {openEntity}),
     action: action => click('[data-action]', {action})};
@@ -208,4 +209,116 @@ test('concurrent tabs recheck storage under the same exclusive lock', async () =
   assert.deepEqual(await writes,[true,false]);
   assert.equal(JSON.parse(a.storage.get(dataKey)).characters[0].dashboardNote,'first');
   assert.equal(b.api.char().dashboardNote,'second');
+});
+
+test('Karte steht einmal unter Werkzeugen und ist für alle Rollenvorlagen verfügbar',async()=>{
+ const t=tab();
+ await profile(t);
+ const groups=t.api.CATEGORIES.filter(group=>group.items.some(([id])=>id==='map'));
+ assert.equal(groups.length,1);
+ assert.match(groups[0].heading,/TOOLS/);
+ for(const role of Object.keys(t.api.ROLE_PRESETS))assert.equal(t.api.roleTools(role).filter(([id])=>id==='map').length,1);
+ t.nav('map');
+ assert.match(t.select('#content').innerHTML,/GTA-V-Standard/);
+});
+
+test('Schnellnotiz synchronisiert sich mit dem Dashboard und lässt sich ins Notizbuch kopieren',async()=>{
+ const t=tab();
+ await profile(t);
+ t.select('#quick-note').value='Rückruf';
+ t.select('#quick-note').input();
+ assert.equal(t.api.char().dashboardNote,'Rückruf');
+ assert.equal(t.select('[data-dashboard-note]').value,'Rückruf');
+ await t.action('quick-copy');
+ assert.equal(t.api.db.notes.at(-1).body,'Rückruf');
+ assert.equal(t.api.db.notes.at(-1).charId,'a');
+ assert.equal(t.api.char().dashboardNote,'Rückruf');
+});
+
+test('Rechner unterstützt Klammern, Komma und Punkt vor Strich',()=>{
+ const calculate=require('../js/quick.js');
+ assert.equal(calculate('2 + 3 × (4,5 - 1)'),12.5);
+ assert.equal(calculate('0,1+0,2'),0.3);
+ for(const input of ['1/0','3+.','2 3','alert(1)','2+('])assert.throws(()=>calculate(input));
+});
+
+test('PLZ und Straßen springen zum Kartenbild, eigene Kategorien und Ablauf funktionieren',async()=>{
+ const t=tab();
+ await profile(t);
+ t.nav('map');
+ t.select('[data-map-stage]').scrollIntoView=()=>{};
+ const submit=(form,fields)=>t.map.handleSubmit({dataset:{form},fields});
+ submit('map-address',{address:'8016'});
+ assert.equal(t.select('[data-address-label]').textContent,'8016');
+ assert.ok(Math.abs(parseFloat(t.select('.address-pin').style.left)-51)<0.2);
+ submit('map-address',{address:'sinner st'});
+ assert.equal(t.select('[data-address-label]').textContent,'Sinner Street');
+ submit('map-category-create',{name:'Klinik',icon:'✚',color:'#abcdef'});
+ assert.match(t.select('#content').innerHTML,/Klinik/);
+ submit('map-marker',{title:'Übergabe',category:'Klinik',duration:'15',x:'50',y:'40'});
+ const marker=t.api.db.entities.find(item=>item.type==='location');
+ assert.match(t.select('#content').innerHTML,/✚ Klinik/);
+ assert.equal(marker.fields.icon,'✚');
+ assert.equal(marker.fields.category,'Klinik');
+ assert.ok(Math.abs(marker.fields.expiresAt-Date.now()-900000)<5000);
+ const other=t.api.createEntity('event','a',{name:'Besprechung'});
+ t.api.linkEntities(marker.id,other.id,'Ort');
+ assert.ok(t.api.relatedEntities(other.id).length);
+ marker.fields.expiresAt=Date.now()-1;
+ assert.equal(t.api.searchEntities('Übergabe').length,0);
+ t.map.afterRender();
+ assert.ok(!t.api.db.entities.includes(marker));
+ assert.ok(t.api.db.entities.includes(other));
+ assert.equal(t.api.relatedEntities(other.id).length,0);
+ t.map.handleSubmit({dataset:{form:'map-marker',id:marker.id},fields:{title:'Übergabe',duration:'keep',x:'50',y:'40'}});
+ assert.ok(!t.api.db.entities.some(item=>item.type==='location'));
+});
+
+test('Adressindex enthält nur Positionen im Bild und löst mehrdeutige Eingaben nicht stillschweigend auf',async()=>{
+ const context={window:{}};
+ vm.runInNewContext(read('js/pages/addresses.js'),context);
+ const addresses=context.window.RPAddresses;
+ for(const [name,[x,y]] of Object.entries(addresses)){
+  assert.ok(x>=0&&x<6144&&y>=0&&y<9216,name);
+ }
+ assert.equal(addresses['8016'][0],3138);
+ assert.ok(addresses['Sinner Street']);
+ const t=tab();
+ await profile(t);
+ t.nav('map');
+ t.map.handleSubmit({dataset:{form:'map-address'},fields:{address:'sinner'}});
+ assert.equal(t.api.ui.mapTarget,undefined);
+});
+
+test('Kartenimport übernimmt eigene Kategorien und schützt lokale Einträge bei ungültigen Daten',async()=>{
+ const t=tab();
+ await profile(t);
+ t.nav('map');
+ t.api.char().mapCategoryStyles={Depot:{icon:'✦',color:'#abcdef'}};
+ const backup={format:'rp-desk-map',version:1,categoryStyles:{Klinik:{icon:'✚',color:'#aabbcc'}},areas:[],routes:[],markers:[]};
+ const load=()=>t.map.readMapBackup(new Blob([JSON.stringify(backup)]));
+ await load();
+ assert.deepEqual(Object.keys(t.api.char().mapCategoryStyles).sort(),['Depot','Klinik']);
+ backup.categoryStyles={Andere:{icon:'✦',color:'#112233'}};
+ backup.markers=[{type:'location',id:'bad',fields:{name:'Fehler',x:10,y:15,expiresAt:'abc'}}];
+ await load();
+ assert.equal(t.api.char().mapCategoryStyles.Andere,undefined);
+ assert.ok(!t.api.entity('bad'));
+});
+
+test('Koordinatensprung prüft Grenzen und bevorzugt eine eigene Kalibrierung',async()=>{
+ const t=tab();
+ await profile(t);
+ t.nav('map');
+ t.select('[data-map-stage]').scrollIntoView=()=>{};
+ const jump=(gtaX,gtaY)=>t.map.handleSubmit({dataset:{form:'map-jump'},fields:{gtaX,gtaY}});
+ jump('5001','0');
+ assert.equal(t.api.ui.mapTarget,undefined);
+ jump('0','0');
+ assert.ok(Math.abs(t.api.ui.mapTarget.x-4160/9000)<1e-8);
+ const points=[{imageX:0,imageY:0,gtaX:0,gtaY:0},{imageX:1,imageY:0,gtaX:100,gtaY:0},{imageX:0,imageY:1,gtaX:0,gtaY:100}];
+ t.api.char().mapCalibration={points,transform:t.map.fitAffine(points)};
+ jump('10,5','25');
+ assert.ok(Math.abs(t.api.ui.mapTarget.x-0.105)<1e-8);
+ assert.ok(Math.abs(t.api.ui.mapTarget.y-0.25)<1e-8);
 });

@@ -2,8 +2,9 @@ window.RPDeskPages = window.RPDeskPages || {};
 window.RPDeskPages.changelog = (() => {
 'use strict';
 const {head,esc,formatDate,badge} = window.RPDesk;
-const APP_VERSION = '2.5';
+const APP_VERSION = '2.6';
 const CHANGELOG = [
+ {version:"2.6",date:"2026-12-17",type:"minor",changes:["Schnellnotiz und Taschenrechner über das Stiftsymbol oder Alt+N", "RP-Karte unter Werkzeuge mit PLZ- und Straßensuche sowie GTA-Standardkalibrierung", "Eigene Marker-Kategorien und temporäre Marker", "Zentrierte Pfeile in der Navigation"]},
  {version:"2.5",date:"2026-12-17",type:"minor",changes:["Nachtmodus mit Vinewood-Panorama und roter Akzentfarbe", "Geschützte Backup-Übernahme und Warnung bei Änderungen in anderen Tabs", "Korrigierte Charakterauswahl und Leasing-Treffer in der Suche"]},
  {version:"2.4",date:"2026-12-17",type:"minor",changes:["Neues Farbschema Schreibtisch, Bereichsmenüs und persönliche Übersicht mit angehefteter Notiz und abhakbaren Aufgaben"]},
  {version:"2.3",date:"2026-11-28",type:"minor",changes:["Rollenvorlagen für die Charaktererstellung mit anpassbarer Tool-Sichtbarkeit"]},

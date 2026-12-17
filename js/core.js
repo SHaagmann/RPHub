@@ -7,18 +7,18 @@ const SCHEMA_VERSION = 4;
 const ENTITY_TYPES = ['case','person','vehicle','organization','evidence','note','task','deadline','location','event','board'];
 const CATEGORIES = [
   {heading:'ALLGEMEIN',items:[['dashboard','Übersicht','home'],['characters','Charaktere','users'],['settings','Tool-Einstellungen','check'],['changelog','Changelog','file']]},
-  {heading:'PD-HUB',items:[['cases','Ermittlungsakten','file'],['directory','Personen & Fahrzeuge','users'],['deadlines','Fristen','calendar'],['map','RP-Karte','pin'],['board','Ermittlungs-Pinnwand','network'],['interviews','Vernehmungen','file'],['evidence','Evidence-Vergleich','search'],['timeline','Einsatz-Timeline','calendar'],['snippets','Beschlussvorlagen','copy'],['summons','Vorladungen','file']]},
+  {heading:'PD-HUB',items:[['cases','Ermittlungsakten','file'],['directory','Personen & Fahrzeuge','users'],['deadlines','Fristen','calendar'],['board','Ermittlungs-Pinnwand','network'],['interviews','Vernehmungen','file'],['evidence','Evidence-Vergleich','search'],['timeline','Einsatz-Timeline','calendar'],['snippets','Beschlussvorlagen','copy'],['summons','Vorladungen','file']]},
   {heading:'MEDIC-HUB',items:[['medics','Patientenliste','medical']]},
   {heading:'FREIZEIT',items:[['inventory','Lager & Rechner','wallet'],['finances','Einnahmen & Ausgaben','wallet'],['minigolf','Minigolf-Tracking','flag']]},
-  {heading:'ORGANISATION & TOOLS',items:[['tasks','Aufgaben','check'],['notes','Notizen','note'],['leases','Leasing & Raten','wallet'],['time','Zeitrechner','clock']]}
+  {heading:'ORGANISATION & TOOLS',items:[['map','RP-Karte','pin'],['tasks','Aufgaben','check'],['notes','Notizen','note'],['leases','Leasing & Raten','wallet'],['time','Zeitrechner','clock']]}
 ];
 const TITLES = Object.fromEntries(CATEGORIES.flatMap(g=>g.items.map(([id,title])=>[id,title])));
 const ROLE_PRESETS = {
  all:{label:'Alle Tools',tools:null},
  police:{label:'Polizei',tools:['cases','directory','deadlines','map','board','interviews','evidence','timeline','snippets','summons','tasks','notes','time']},
  medic:{label:'Medic',tools:['medics','map','tasks','notes','time']},
- mechanic:{label:'Mechaniker',tools:['inventory','finances','leases','tasks','notes','time']},
- civilian:{label:'Zivilist',tools:['inventory','finances','minigolf','leases','tasks','notes','time']}
+ mechanic:{label:'Mechaniker',tools:['map','inventory','finances','leases','tasks','notes','time']},
+ civilian:{label:'Zivilist',tools:['map','inventory','finances','minigolf','leases','tasks','notes','time']}
 };
 const roleTools = role => {const preset=ROLE_PRESETS[role]||ROLE_PRESETS.all;return CATEGORIES.slice(1).flatMap(group=>group.items).filter(([page])=>!preset.tools||preset.tools.includes(page))};
 const ICONS = {
@@ -522,6 +522,7 @@ function searchEntities(query,{type='',characterId=char()?.id,allCharacters=fals
  const compact=value=>clean(value).replace(/[\s-]/g,'');
  const index=new Map();
  return db.entities.map(item=>{
+  if(item.type==='location'&&item.fields?.expiresAt&&item.fields.expiresAt<=Date.now())return null;
   if((type&&item.type!==type)||(!allCharacters&&!visibleEntity(item,characterId)))return null;
   const fields=entityFields(item,index),values=[];const collect=value=>{if(typeof value==='string'||typeof value==='number')values.push(String(value));else if(Array.isArray(value))value.forEach(collect)};Object.values(fields).forEach(collect);
   const text=values.join(' '),normalized=clean(text),flat=compact(text);
