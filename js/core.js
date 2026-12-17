@@ -316,6 +316,15 @@ function validDashboard(c){
   && [c.favoriteModules,c.favoriteRecords].every(value=>value===undefined||strings(value))
   && (c.quickLinks===undefined||(Array.isArray(c.quickLinks)&&c.quickLinks.every(link=>isRecord(link)&&['id','page','label'].every(key=>typeof link[key]==='string'))));
 }
+function uniqueRecordIds(records){
+ if(!Array.isArray(records))return false;
+ const ids=new Set();
+ for(const record of records){
+  if(!isRecord(record)||typeof record.id!=='string'||ids.has(record.id))return false;
+  ids.add(record.id);
+ }
+ return true;
+}
 function validImport(v){
  if(!isRecord(v)||v.version!==VERSION
   ||(v.schemaVersion!==undefined&&(!Number.isInteger(v.schemaVersion)||v.schemaVersion<1||v.schemaVersion>SCHEMA_VERSION))
@@ -324,7 +333,7 @@ function validImport(v){
   ||!Array.isArray(v.characters)
   ||!v.characters.every(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&validDashboard(c)&&(c.hiddenTools===undefined||(Array.isArray(c.hiddenTools)&&c.hiddenTools.every(t=>typeof t==='string'))))
   ||new Set(v.characters.map(c=>c.id)).size!==v.characters.length
-  ||Object.keys(LEGACY_ENTITY_TYPES).some(key=>v[key]!==undefined&&(!Array.isArray(v[key])||!v[key].every(record=>isRecord(record)&&typeof record.id==='string'&&v.characters.some(c=>c.id===record.charId))))
+  ||Object.keys(LEGACY_ENTITY_TYPES).some(key=>v[key]!==undefined&&(!uniqueRecordIds(v[key])||!v[key].every(record=>v.characters.some(c=>c.id===record.charId))))
   ||!v.leases.every(lease=>lease.payments===undefined||(Array.isArray(lease.payments)&&lease.payments.every(isRecord)))
   ||!v.boards.every(b=>Array.isArray(b?.nodes)&&Array.isArray(b?.edges))
   ||(v.entities!==undefined&&(!Array.isArray(v.entities)||!v.entities.every(validEntity)))
@@ -384,7 +393,7 @@ window.addEventListener?.('storage',event=>{
   try{if(localStorage.getItem(STORAGE_KEY)!==lastStored)markStale()}catch{markStale()}
  }
 });
-let saveTimer=null;
+let saveTimer=null,pendingWrites=0;
 function scheduleSave(){
  if(stale||persistenceBlocked){unsaved=true;return}
  clearTimeout(saveTimer);
@@ -398,7 +407,7 @@ window.addEventListener?.('pagehide',flushSave);
 document.addEventListener?.('visibilitychange',()=>{if(document.hidden)flushSave()});
 window.addEventListener?.('beforeunload',event=>{
  flushSave();
- if(unsaved){event.preventDefault();event.returnValue=true}
+ if(unsaved||pendingWrites){event.preventDefault();event.returnValue=true}
 });
 function load(){
  let raw;
@@ -412,6 +421,13 @@ function load(){
 let db=load();
 let ui={page:'dashboard',charId:db.characters[0]?.id||null,selection:{},search:{},taskFilter:'open',variables:{AZ:'',KZ:'',NAME:'',ORT:'',SUSPECT:'',DURCHSUCHUNGSZIEL:'',GEGENSTAND:'',PARAGRAPH:'',TICKETNUMMER:'',ZEUGE:'',TATORT:'',INDIZIEN:'',FAHRZEUG:'',KENNZEICHEN:'',SACHVERHALT:'',SAMMELAKTE:''},timeResult:null,boardZoom:1,boardPanX:0,boardPanY:0,pendingNodeImage:null};
 // All writes, including imports and resets, share the same stale-snapshot check.
+async function withStorageLock(commit){
+ if(!navigator.locks?.request)throw new Error('Sicheres Speichern benötigt Web Locks. Bitte HTTPS oder localhost verwenden.');
+ pendingWrites++;
+ try{return await navigator.locks.request(STORAGE_KEY,async()=>commit())}
+ finally{pendingWrites--}
+}
+// Only call inside the exclusive lock. Re-read storage after waiting for other tabs.
 function writeSnapshot(data){
  const serialized=JSON.stringify(data);
  if(stale||localStorage.getItem(STORAGE_KEY)!==lastStored){
@@ -423,16 +439,16 @@ function writeSnapshot(data){
  unsaved=false;
  storageStatus();
 }
-function persist(){
+async function persist(){
  clearTimeout(saveTimer);saveTimer=null;
  if(persistenceBlocked){unsaved=true;storageStatus('Speichern blockiert. Prüfe den lokalen Speicher oder importiere ein gültiges Backup.');toast('Speichern blockiert: Unbekannte oder beschädigte vorhandene Daten wurden geschützt. Importiere ein Backup oder setze die Daten nach Prüfung bewusst zurück.',true);return false}
  try{
   syncLegacyEntities(db);
-  writeSnapshot(db);
+  await withStorageLock(()=>writeSnapshot(db));
   return true;
  }catch(error){
   unsaved=true;
-  if(!stale)storageStatus('Nicht gespeichert. Prüfe den Browser-Speicher und exportiere ein Backup.');
+  if(!stale)storageStatus(!navigator.locks?.request?error.message:'Nicht gespeichert. Prüfe den Browser-Speicher und exportiere ein Backup.');
   return false;
  }
 }
@@ -578,17 +594,21 @@ function listPane(name,items,labelFn,subtitleFn,addText,createForm,searchKey){le
 function renderDateTimeMeta(v){return formatDate(v,true)}
 function badge(text,kind=''){return `<span class="badge ${kind?'badge-'+kind:''}">${esc(text)}</span>`}
 
-function replaceData(data){
+async function replaceData(data){
  if(!validImport(data))throw new Error('Datenformat oder Speicherversion ist ungültig.');
  const normalized=normalizeData(JSON.parse(JSON.stringify(data)));
  if(!validImport(normalized))throw new Error('Backup enthält inkonsistente Daten.');
  // Do not touch the live object until the browser has accepted the replacement.
- writeSnapshot(normalized);
- clearTimeout(saveTimer);saveTimer=null;
- for(const key of Object.keys(db))delete db[key];
- Object.assign(db,normalized);
- persistenceBlocked=false;
- return db;
+ const before=JSON.stringify(db);
+ return withStorageLock(()=>{
+  if(JSON.stringify(db)!==before)throw new Error('Daten wurden inzwischen geändert. Bitte erneut versuchen.');
+  writeSnapshot(normalized);
+  clearTimeout(saveTimer);saveTimer=null;
+  for(const key of Object.keys(db))delete db[key];
+  Object.assign(db,normalized);
+  persistenceBlocked=false;
+  return db;
+ });
 }
 return {CATEGORIES,TITLES,ROLE_PRESETS,roleTools,ICONS,ico,$,esc,id,today,datetimeLocal,formatDate,fmtMoney,empty,field,textareaField,btn,head,uid,THEME_PRESETS,toggleNight,hexToRgb,rgbToHex,mixColors,applyTheme,compressImage,defaultSnippetsForChar,defaultData,SCHEMA_VERSION,ENTITY_TYPES,REQUIRED_COLLECTIONS,OPTIONAL_COLLECTIONS,validImport,normalizeData,load,db,ui,persist,scheduleSave,flushSave,toast,char,toolVisible,scoped,collectionItem,entity,entityForLegacy,entityFields,entityLabel,entityDescription,visibleEntity,createEntity,updateEntity,linkEntities,unlinkRelationship,relatedEntities,searchEntities,sel,layoutBoardImages,openImageViewer,updateImageViewer,changeImageZoom,copyText,fallbackCopy,download,dataField,status,val,headlinePanel,listPane,renderDateTimeMeta,badge,replaceData};
 })();

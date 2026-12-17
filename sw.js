@@ -1,5 +1,5 @@
 'use strict';
-const CACHE_NAME = 'rp-desk-static-v2.5';
+const CACHE_NAME = 'rp-desk-static-v2.5-locks';
 const SHELL_FILES = [
   './',
   './index.html',

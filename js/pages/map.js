@@ -321,8 +321,8 @@ function updateCoordinates(clientX,clientY){
  const output=$('[data-map-coordinates]');
  if(output)output.textContent=coordinate?`GTA X ${coordinate.x.toFixed(2)} · Y ${coordinate.y.toFixed(2)} · Bild ${Math.round(point.x*width)}, ${Math.round(point.y*height)}`:`Bild X ${(point.x*100).toFixed(2)}% · Y ${(point.y*100).toFixed(2)}% · ${Math.round(point.x*width)}, ${Math.round(point.y*height)}`;
 }
-function save(){
- if(!persist())return false;
+async function save(){
+ if(!await persist())return false;
  toast('Kartenänderungen gespeichert.');
  return true;
 }
@@ -478,7 +478,7 @@ async function importMap(file){
   if(incoming.filters)current.mapFilters=incoming.filters;
   if(incoming.view)current.mapView=incoming.view;
   if(incoming.categoryStyles)current.mapCategoryStyles=incoming.categoryStyles;
-  if(!persist()){
+  if(!await persist()){
    db.entities=previousEntities;db.relationships=previousRelationships;
    for(const[key,state]of Object.entries(previousMapState)){if(state.exists)current[key]=state.value;else delete current[key]}
    throw new Error('Die importierten Kartendaten konnten nicht gespeichert werden.');
