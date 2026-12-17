@@ -3,24 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0b1019" />
+  <meta name="theme-color" content="#f7f3e9" />
   <meta name="description" content="RP Desk – deine lokale Toolbox für Rollenspiel, Charaktere, Ermittlungen und Alltag." />
   <meta name="application-name" content="RP Desk" />
   <title>RP Desk · Deine lokale RP-Toolbox</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=2.3" />
-  <script src="js/core.js?v=2.3" defer></script>
-  <script src="js/pages/dashboard.js?v=2.3" defer></script>
-  <script src="js/pages/changelog.js?v=2.3" defer></script>
-  <script src="js/pages/investigations.js?v=2.3" defer></script>
-  <script src="js/pages/workspace.js?v=2.3" defer></script>
-  <script src="js/pages/leisure.js?v=2.3" defer></script>
-  <script src="js/pages/records.js?v=2.3" defer></script>
-  <script src="js/pages/summons.js?v=2.3" defer></script>
-  <script src="js/pages/map-engine.js?v=2.3" defer></script>
-  <script src="js/pages/map.js?v=2.3" defer></script>
-  <script src="app.js?v=2.3" defer></script>
+  <link rel="stylesheet" href="styles.css?v=2.4" />
+  <script src="js/core.js?v=2.4" defer></script>
+  <script src="js/pages/dashboard.js?v=2.4" defer></script>
+  <script src="js/pages/changelog.js?v=2.4" defer></script>
+  <script src="js/pages/investigations.js?v=2.4" defer></script>
+  <script src="js/pages/workspace.js?v=2.4" defer></script>
+  <script src="js/pages/leisure.js?v=2.4" defer></script>
+  <script src="js/pages/records.js?v=2.4" defer></script>
+  <script src="js/pages/summons.js?v=2.4" defer></script>
+  <script src="js/pages/map-engine.js?v=2.4" defer></script>
+  <script src="js/pages/map.js?v=2.4" defer></script>
+  <script src="app.js?v=2.4" defer></script>
 </head>
 <body>
   <div class="app" id="app">
@@ -33,8 +33,8 @@
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
     <div class="workspace">
       <header class="topbar">
-        <div class="topbar-left"><button class="icon-button mobile-menu" id="mobile-menu" aria-label="Menü öffnen">☰</button><div class="breadcrumb"><span>RP DESK</span><span class="crumb-slash">/</span><strong id="current-page-name">Übersicht</strong></div></div>
-        <div class="topbar-actions"><span class="local-indicator">● <span>PRIVATE WORKSPACE</span></span><button class="button button-quiet" data-action="open-search" title="Globale Suche öffnen (Strg+K / Cmd+K)">⌕ <span class="hide-small">Suchen</span></button><label class="topbar-select-label" for="character-select">CHARAKTER</label><select id="character-select" aria-label="Aktiver Charakter"></select><button class="button button-quiet" data-action="export" title="Alle Daten als JSON sichern"><span class="btn-icon">↓</span><span class="hide-small">Backup</span></button></div>
+        <div class="topbar-left"><button class="icon-button mobile-menu" id="mobile-menu" aria-label="Menü öffnen">☰</button><button class="wordmark" data-nav="dashboard">RP Desk</button><nav id="desk-nav" aria-label="Bereiche"></nav><div class="breadcrumb" hidden><span>RP DESK</span><span class="crumb-slash">/</span><strong id="current-page-name">Übersicht</strong></div></div>
+        <div class="topbar-actions"><span class="local-indicator">● <span>Lokal gespeichert</span></span><button class="button button-quiet" data-action="open-search" aria-label="Suchen" title="Globale Suche öffnen (Strg+K / Cmd+K)"><span aria-hidden="true">⌕</span> <span class="hide-small">Suchen</span></button><label class="topbar-select-label" for="character-select">CHARAKTER</label><select id="character-select" aria-label="Aktiver Charakter"></select><button class="button button-quiet" data-action="export" aria-label="Backup" title="Alle Daten als JSON sichern"><span class="btn-icon">↓</span><span class="hide-small">Backup</span></button></div>
       </header>
       <main class="content" id="content"></main>
       <footer class="footer">RP DESK · Alle Daten bleiben in deinem Browser. Kein Server, kein Tracking.</footer>

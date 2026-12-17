@@ -1,9 +1,11 @@
 'use strict';
-const CACHE_NAME = 'rp-desk-static-v2.3';
+const CACHE_NAME = 'rp-desk-static-v2.4';
 const SHELL_FILES = [
   './',
   './index.html',
   './styles.css',
+  './assets/coast.webp',
+  './js/pages/summons.js',
   './app.js',
   './js/core.js',
   './js/pages/dashboard.js',
