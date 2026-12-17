@@ -28,7 +28,7 @@ function pageInventory(){
  const items=scoped('inventory');
  const edit=collectionItem('inventory',ui.editInventory);
  const value=items.reduce((sum,item)=>sum+item.quantity*Math.round(item.price*100),0)/100;
- return `${head('Lager & Rechner','Bestände und Stückpreise pro Charakter verwalten. Lager und Finanzen werden unabhängig voneinander geführt.')}
+ return `${head('Lager & Rechner','Bestände und Stückpreise pro Charakter verwalten. Lager und Finanzen werden unabhängig voneinander geführt.',window.RPDesk.toolVisible('statev')?'<button class="button button-quiet" data-nav="statev">StateV-Firmenlager</button>':'')}
  <div class="grid"><section class="panel panel-pad span-6">${headlinePanel(edit?'Artikel bearbeiten':'Artikel hinzufügen')}
  <form data-form="inventory-save" ${edit?`data-id="${esc(edit.id)}"`:''} class="form-grid">
  ${field('Artikel','name',edit?.name||'','text','required maxlength="100" placeholder="z. B. Turbolader"')}

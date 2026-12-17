@@ -12,20 +12,23 @@
   <script>
     try { if (localStorage.getItem('rp-desk-night') === '1') document.documentElement.classList.add('night'); } catch {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
-  <script src="js/core.js?v=2.6" defer></script>
-  <script src="js/pages/dashboard.js?v=2.6" defer></script>
-  <script src="js/pages/changelog.js?v=2.6" defer></script>
-  <script src="js/pages/investigations.js?v=2.6" defer></script>
-  <script src="js/pages/workspace.js?v=2.6" defer></script>
-  <script src="js/pages/leisure.js?v=2.6" defer></script>
-  <script src="js/pages/records.js?v=2.6" defer></script>
-  <script src="js/pages/summons.js?v=2.6" defer></script>
-  <script src="js/pages/map-engine.js?v=2.6" defer></script>
-  <script src="js/quick.js?v=2.6" defer></script>
-  <script src="js/pages/addresses.js?v=2.6" defer></script>
-  <script src="js/pages/map.js?v=2.6" defer></script>
-  <script src="app.js?v=2.6" defer></script>
+  <link rel="stylesheet" href="styles.css?v=2.7" />
+  <script src="js/core.js?v=2.7" defer></script>
+  <script src="js/pages/dashboard.js?v=2.7" defer></script>
+  <script src="js/pages/changelog.js?v=2.7" defer></script>
+  <script src="js/pages/investigations.js?v=2.7" defer></script>
+  <script src="js/pages/workspace.js?v=2.7" defer></script>
+  <script src="js/pages/leisure.js?v=2.7" defer></script>
+  <script src="js/pages/records.js?v=2.7" defer></script>
+  <script src="js/pages/summons.js?v=2.7" defer></script>
+  <script src="js/pages/map-engine.js?v=2.7" defer></script>
+  <script src="js/quick.js?v=2.7" defer></script>
+  <script src="js/pages/addresses.js?v=2.7" defer></script>
+  <script src="js/pages/map.js?v=2.7" defer></script>
+  <script src="js/statev-api.js?v=2.7" defer></script>
+  <script src="js/pages/statev-planning.js?v=2.7" defer></script>
+  <script src="js/pages/statev.js?v=2.7" defer></script>
+  <script src="app.js?v=2.7" defer></script>
 </head>
 <body>
   <dialog class="global-search-dialog" id="quick-tools" aria-label="Schnellwerkzeuge">
@@ -61,7 +64,7 @@
       </header>
       <div id="storage-warning" role="alert" hidden></div>
       <main class="content" id="content"></main>
-      <footer class="footer">RP DESK · Alle Daten bleiben in deinem Browser. Kein Server, kein Tracking.</footer>
+      <footer class="footer">RP DESK · Lokale Speicherung · StateV nur auf Anfrage · Kein Tracking</footer>
     </div>
   </div>
   <input type="file" id="backup-import" accept=".json,application/json" hidden />

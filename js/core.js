@@ -1,5 +1,5 @@
 window.RPDesk = (() => {
-/* RP Desk – Vanilla JS, keine externen Abhängigkeiten, alle Daten nur lokal. */
+/* RP Desk – Vanilla JS, optionale StateV-Anbindung, lokaler Datenspeicher. */
 'use strict';
 const STORAGE_KEY = 'rp-desk-data-v1';
 const VERSION = 1;
@@ -10,15 +10,15 @@ const CATEGORIES = [
   {heading:'PD-HUB',items:[['cases','Ermittlungsakten','file'],['directory','Personen & Fahrzeuge','users'],['deadlines','Fristen','calendar'],['board','Ermittlungs-Pinnwand','network'],['interviews','Vernehmungen','file'],['evidence','Evidence-Vergleich','search'],['timeline','Einsatz-Timeline','calendar'],['snippets','Beschlussvorlagen','copy'],['summons','Vorladungen','file']]},
   {heading:'MEDIC-HUB',items:[['medics','Patientenliste','medical']]},
   {heading:'FREIZEIT',items:[['inventory','Lager & Rechner','wallet'],['finances','Einnahmen & Ausgaben','wallet'],['minigolf','Minigolf-Tracking','flag']]},
-  {heading:'ORGANISATION & TOOLS',items:[['map','RP-Karte','pin'],['tasks','Aufgaben','check'],['notes','Notizen','note'],['leases','Leasing & Raten','wallet'],['time','Zeitrechner','clock']]}
+  {heading:'ORGANISATION & TOOLS',items:[['map','RP-Karte','pin'],['statev','StateV','network'],['tasks','Aufgaben','check'],['notes','Notizen','note'],['leases','Leasing & Raten','wallet'],['time','Zeitrechner','clock']]}
 ];
 const TITLES = Object.fromEntries(CATEGORIES.flatMap(g=>g.items.map(([id,title])=>[id,title])));
 const ROLE_PRESETS = {
  all:{label:'Alle Tools',tools:null},
  police:{label:'Polizei',tools:['cases','directory','deadlines','map','board','interviews','evidence','timeline','snippets','summons','tasks','notes','time']},
  medic:{label:'Medic',tools:['medics','map','tasks','notes','time']},
- mechanic:{label:'Mechaniker',tools:['map','inventory','finances','leases','tasks','notes','time']},
- civilian:{label:'Zivilist',tools:['map','inventory','finances','minigolf','leases','tasks','notes','time']}
+ mechanic:{label:'Mechaniker',tools:['map','statev','inventory','finances','leases','tasks','notes','time']},
+ civilian:{label:'Zivilist',tools:['map','statev','inventory','finances','minigolf','leases','tasks','notes','time']}
 };
 const roleTools = role => {const preset=ROLE_PRESETS[role]||ROLE_PRESETS.all;return CATEGORIES.slice(1).flatMap(group=>group.items).filter(([page])=>!preset.tools||preset.tools.includes(page))};
 const ICONS = {
@@ -325,13 +325,29 @@ function uniqueRecordIds(records){
  }
  return true;
 }
+// Only user-defined values and explicitly confirmed map points are persistent.
+function validRecipes(recipes){
+ return recipes===undefined||Array.isArray(recipes)&&recipes.every(recipe=>
+  isRecord(recipe)&&typeof recipe.itemName==='string'&&recipe.itemName.trim()&&
+  Array.isArray(recipe.neededItems)&&recipe.neededItems.length>0&&recipe.neededItems.every(row=>
+   isRecord(row)&&typeof row.name==='string'&&row.name.trim()&&Number.isFinite(row.amount)&&row.amount>0));
+}
+function validStateVSettings({statevPlans, statevLocations}){
+ if(statevLocations!==undefined&&(!isRecord(statevLocations)||!Object.entries(statevLocations).every(([key,p])=>
+  /^(factory|building):[a-zA-Z0-9_-]+$/.test(key)&&isRecord(p)&&[p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1))))return false;
+ if(statevPlans===undefined)return true;
+ return uniqueRecordIds(statevPlans)&&statevPlans.every(plan=>/^[a-zA-Z0-9_-]+$/.test(plan.id)&&
+  Array.isArray(plan.items)&&plan.items.every(row=>isRecord(row)&&typeof row.item==='string'&&row.item.trim()&&
+   Number.isSafeInteger(row.minimum)&&row.minimum>=0&&(row.price===null||Number.isFinite(row.price)&&row.price>=0))&&
+  new Set(plan.items.map(row=>row.item)).size===plan.items.length&&validRecipes(plan.recipes));
+}
 function validImport(v){
  if(!isRecord(v)||v.version!==VERSION
   ||(v.schemaVersion!==undefined&&(!Number.isInteger(v.schemaVersion)||v.schemaVersion<1||v.schemaVersion>SCHEMA_VERSION))
   ||!REQUIRED_COLLECTIONS.filter(k=>k!=='minigolf').every(k=>Array.isArray(v[k]))
   ||!OPTIONAL_COLLECTIONS.every(k=>v[k]===undefined||Array.isArray(v[k]))
   ||!Array.isArray(v.characters)
-  ||!v.characters.every(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&validDashboard(c)&&(c.hiddenTools===undefined||(Array.isArray(c.hiddenTools)&&c.hiddenTools.every(t=>typeof t==='string'))))
+  ||!v.characters.every(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&validDashboard(c)&&validStateVSettings(c)&&(c.hiddenTools===undefined||(Array.isArray(c.hiddenTools)&&c.hiddenTools.every(t=>typeof t==='string'))))
   ||new Set(v.characters.map(c=>c.id)).size!==v.characters.length
   ||Object.keys(LEGACY_ENTITY_TYPES).some(key=>v[key]!==undefined&&(!uniqueRecordIds(v[key])||!v[key].every(record=>v.characters.some(c=>c.id===record.charId))))
   ||!v.leases.every(lease=>lease.payments===undefined||(Array.isArray(lease.payments)&&lease.payments.every(isRecord)))
