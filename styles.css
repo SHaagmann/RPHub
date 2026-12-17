@@ -671,13 +671,13 @@ h1,h2,.dashboard-widget-head h3,.wordmark,.desk-intro p,.monogram{font-family:va
  .night .desk-intro .monogram{display:none}
 }
 @media(max-width:700px){
- .night .desk-intro{align-items:flex-start;min-height:285px}
+ .night .desk-intro{align-items:flex-start;min-height:285px;padding-bottom:clamp(128px,36vw,190px)}
  .night .desk-intro div{max-width:100%}
- .night .desk-intro .vinewood{inset:auto 0 0;width:100%;height:60%;mask-image:linear-gradient(transparent,#000 50%)}
+ .night .desk-intro .vinewood{inset:auto 0 0;width:100%;height:clamp(128px,36vw,190px);mask-image:linear-gradient(transparent,#000 30%)}
  .night .city-label{font-size:9px}
 }
 @media(max-width:400px){
- .topbar-actions #character-select{width:74px}
+ .topbar-actions #character-select{width:clamp(74px,calc(100vw - 246px),128px);text-overflow:ellipsis}
  .topbar .wordmark{font-size:17px}
  .topbar,.topbar-left,.topbar-actions{gap:3px}
  .topbar{padding:0 5px}
