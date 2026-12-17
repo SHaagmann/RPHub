@@ -66,10 +66,10 @@ function pageDashboard(){
  const initials=c.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase();
  return `<header class="desk-intro">
   <button class="monogram" data-nav="characters" aria-label="Charaktere verwalten">${esc(initials)}</button>
-  <div><h1>${greeting}, ${esc(c.name.trim().split(/\s+/)[0])}</h1>
+  <div><span class="city-label">Los Santos · San Andreas</span><h1>${greeting}, ${esc(c.name.trim().split(/\s+/)[0])}</h1>
    <p>${now.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'})}</p>
    <small>${esc(c.name)}${c.subtitle?' · '+esc(c.subtitle):''}</small></div>
-  <img src="assets/coast.webp" alt="">
+  <img class="coast" src="assets/coast.webp" alt=""><img class="vinewood" src="assets/vinewood.webp" alt="">
  </header>
  <div class="desk-tools"><h2>Übersicht</h2>
  ${toolVisible('notes')?'<button class="button" data-nav="notes">Notizblock öffnen</button>':''}

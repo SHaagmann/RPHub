@@ -9,18 +9,21 @@
   <title>RP Desk · Deine lokale RP-Toolbox</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=2.4" />
-  <script src="js/core.js?v=2.4" defer></script>
-  <script src="js/pages/dashboard.js?v=2.4" defer></script>
-  <script src="js/pages/changelog.js?v=2.4" defer></script>
-  <script src="js/pages/investigations.js?v=2.4" defer></script>
-  <script src="js/pages/workspace.js?v=2.4" defer></script>
-  <script src="js/pages/leisure.js?v=2.4" defer></script>
-  <script src="js/pages/records.js?v=2.4" defer></script>
-  <script src="js/pages/summons.js?v=2.4" defer></script>
-  <script src="js/pages/map-engine.js?v=2.4" defer></script>
-  <script src="js/pages/map.js?v=2.4" defer></script>
-  <script src="app.js?v=2.4" defer></script>
+  <script>
+    try { if (localStorage.getItem('rp-desk-night') === '1') document.documentElement.classList.add('night'); } catch {}
+  </script>
+  <link rel="stylesheet" href="styles.css?v=2.5" />
+  <script src="js/core.js?v=2.5" defer></script>
+  <script src="js/pages/dashboard.js?v=2.5" defer></script>
+  <script src="js/pages/changelog.js?v=2.5" defer></script>
+  <script src="js/pages/investigations.js?v=2.5" defer></script>
+  <script src="js/pages/workspace.js?v=2.5" defer></script>
+  <script src="js/pages/leisure.js?v=2.5" defer></script>
+  <script src="js/pages/records.js?v=2.5" defer></script>
+  <script src="js/pages/summons.js?v=2.5" defer></script>
+  <script src="js/pages/map-engine.js?v=2.5" defer></script>
+  <script src="js/pages/map.js?v=2.5" defer></script>
+  <script src="app.js?v=2.5" defer></script>
 </head>
 <body>
   <div class="app" id="app">
@@ -28,14 +31,20 @@
       <div class="brand"><div class="brand-mark">R<span>.</span></div><div><strong>RP DESK</strong><small>YOUR ROLEPLAY WORKSPACE</small></div></div>
       <div class="sidebar-label">WORKSPACE</div>
       <nav id="navigation" aria-label="Hauptnavigation"></nav>
-      <div class="sidebar-bottom"><span class="status-dot"></span> Lokal gespeichert <span id="app-version" class="sidebar-version"></span></div>
+      <div class="sidebar-bottom"><span class="status-dot"></span> <span data-storage-status>Lokal gespeichert</span> <span id="app-version" class="sidebar-version"></span></div>
     </aside>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
     <div class="workspace">
       <header class="topbar">
         <div class="topbar-left"><button class="icon-button mobile-menu" id="mobile-menu" aria-label="Menü öffnen">☰</button><button class="wordmark" data-nav="dashboard">RP Desk</button><nav id="desk-nav" aria-label="Bereiche"></nav><div class="breadcrumb" hidden><span>RP DESK</span><span class="crumb-slash">/</span><strong id="current-page-name">Übersicht</strong></div></div>
-        <div class="topbar-actions"><span class="local-indicator">● <span>Lokal gespeichert</span></span><button class="button button-quiet" data-action="open-search" aria-label="Suchen" title="Globale Suche öffnen (Strg+K / Cmd+K)"><span aria-hidden="true">⌕</span> <span class="hide-small">Suchen</span></button><label class="topbar-select-label" for="character-select">CHARAKTER</label><select id="character-select" aria-label="Aktiver Charakter"></select><button class="button button-quiet" data-action="export" aria-label="Backup" title="Alle Daten als JSON sichern"><span class="btn-icon">↓</span><span class="hide-small">Backup</span></button></div>
+        <div class="topbar-actions"><span class="local-indicator">● <span data-storage-status>Lokal gespeichert</span></span><button type="button" class="icon-button" id="night-toggle" aria-label="Nachtmodus" aria-pressed="false" title="Nachtmodus umschalten">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path class="moon" d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/>
+            <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+          </svg>
+        </button><button class="button button-quiet" data-action="open-search" aria-label="Suchen" title="Globale Suche öffnen (Strg+K / Cmd+K)"><span aria-hidden="true">⌕</span> <span class="hide-small">Suchen</span></button><label class="topbar-select-label" for="character-select">CHARAKTER</label><select id="character-select" aria-label="Aktiver Charakter"></select><button class="button button-quiet" data-action="export" aria-label="Backup" title="Alle Daten als JSON sichern"><span class="btn-icon">↓</span><span class="hide-small">Backup</span></button></div>
       </header>
+      <div id="storage-warning" role="alert" hidden></div>
       <main class="content" id="content"></main>
       <footer class="footer">RP DESK · Alle Daten bleiben in deinem Browser. Kein Server, kein Tracking.</footer>
     </div>
@@ -51,6 +60,7 @@
     <dialog class="global-search-dialog backup-preview-dialog" id="backup-preview-dialog" aria-labelledby="backup-preview-title">
       <div class="search-dialog-head"><div><h2 id="backup-preview-title">Backup importieren</h2><p>Prüfe die Datei und wähle, wie sie übernommen werden soll.</p></div><button class="icon-button" type="button" data-action="cancel-backup-import" aria-label="Import schließen">×</button></div>
       <div class="panel panel-pad" id="backup-preview-content"></div>
+      <p id="backup-error" role="alert" hidden></p>
       <div class="form-actions backup-preview-actions"><button class="button button-quiet" data-action="cancel-backup-import">Abbrechen</button><button class="button button-quiet" data-action="confirm-import-merge">Zusammenführen</button><button class="button" data-action="confirm-import-replace">Ersetzen</button></div>
     </dialog>
   <div class="update-notice" id="app-update-notice" hidden>Eine neue Version von RP Desk ist verfügbar. <button class="button button-small" data-action="reload-app">Neu laden</button></div>

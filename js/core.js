@@ -87,7 +87,21 @@ function mixColors(c1, c2, weight){
  );
 }
 
+let nightMode=false;
+try{nightMode=localStorage.getItem('rp-desk-night')==='1'}catch{}
+function toggleNight(){
+ nightMode=!nightMode;
+ try{localStorage.setItem('rp-desk-night',nightMode?'1':'0')}
+ catch{toast('Nachtmodus gilt nur für diesen Tab.',true)}
+ applyTheme(char()||'#8aa6ff');
+}
 function applyTheme(charObjOrColor){
+ document.documentElement.classList.toggle('night',nightMode);
+ const toggle=$('#night-toggle');
+ if(toggle){
+  toggle.setAttribute('aria-pressed',String(nightMode));
+  toggle.title=nightMode?'Zurück zum Charakterdesign':'Nachtmodus einschalten';
+ }
  const root = document.documentElement;
  let accent = '#8aa6ff';
  let bg = '#0b1019';
@@ -113,7 +127,7 @@ function applyTheme(charObjOrColor){
  }
  const brightness=color=>hexToRgb(color).reduce((sum,v,i)=>sum+v*[.299,.587,.114][i],0);
  const light=brightness(bg)>155;
- root.classList.toggle('paper',light);
+ root.classList.toggle('paper',light && !nightMode);
  if(light){
   sidebar ||= desk.sidebar;
   card ||= desk.card;
@@ -139,7 +153,7 @@ function applyTheme(charObjOrColor){
  root.style.setProperty('--input-bg', inputBg);
  root.style.setProperty('--border', border);
  const themeMeta=document.querySelector('meta[name="theme-color"]');
- if(themeMeta)themeMeta.setAttribute('content',accent);
+ if(themeMeta)themeMeta.setAttribute('content',nightMode?'#101010':bg);
 }
 function compressImage(file, maxDimension = 1600, quality = 0.82){
  return new Promise((resolve, reject) => {
@@ -293,13 +307,34 @@ function syncLegacyEntities(data){
   data.relationships=data.relationships.filter(relationship=>!removedIds.has(relationship.sourceId)&&!removedIds.has(relationship.targetId));
  }
 }
+function validDashboard(c){
+ const strings=value=>Array.isArray(value)&&value.every(item=>typeof item==='string');
+ const widgets=c.dashboardWidgets;
+ return (widgets===undefined||(strings(widgets)&&new Set(widgets).size===widgets.length))
+  && (c.dashboardWidgetSizes===undefined||(isRecord(c.dashboardWidgetSizes)&&Object.values(c.dashboardWidgetSizes).every(size=>['normal','compact','large'].includes(size))))
+  && (c.dashboardNote===undefined||typeof c.dashboardNote==='string')
+  && [c.favoriteModules,c.favoriteRecords].every(value=>value===undefined||strings(value))
+  && (c.quickLinks===undefined||(Array.isArray(c.quickLinks)&&c.quickLinks.every(link=>isRecord(link)&&['id','page','label'].every(key=>typeof link[key]==='string'))));
+}
+function uniqueRecordIds(records){
+ if(!Array.isArray(records))return false;
+ const ids=new Set();
+ for(const record of records){
+  if(!isRecord(record)||typeof record.id!=='string'||ids.has(record.id))return false;
+  ids.add(record.id);
+ }
+ return true;
+}
 function validImport(v){
  if(!isRecord(v)||v.version!==VERSION
   ||(v.schemaVersion!==undefined&&(!Number.isInteger(v.schemaVersion)||v.schemaVersion<1||v.schemaVersion>SCHEMA_VERSION))
   ||!REQUIRED_COLLECTIONS.filter(k=>k!=='minigolf').every(k=>Array.isArray(v[k]))
   ||!OPTIONAL_COLLECTIONS.every(k=>v[k]===undefined||Array.isArray(v[k]))
   ||!Array.isArray(v.characters)
-  ||!v.characters.every(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&(c.hiddenTools===undefined||(Array.isArray(c.hiddenTools)&&c.hiddenTools.every(t=>typeof t==='string'))))
+  ||!v.characters.every(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&validDashboard(c)&&(c.hiddenTools===undefined||(Array.isArray(c.hiddenTools)&&c.hiddenTools.every(t=>typeof t==='string'))))
+  ||new Set(v.characters.map(c=>c.id)).size!==v.characters.length
+  ||Object.keys(LEGACY_ENTITY_TYPES).some(key=>v[key]!==undefined&&(!uniqueRecordIds(v[key])||!v[key].every(record=>v.characters.some(c=>c.id===record.charId))))
+  ||!v.leases.every(lease=>lease.payments===undefined||(Array.isArray(lease.payments)&&lease.payments.every(isRecord)))
   ||!v.boards.every(b=>Array.isArray(b?.nodes)&&Array.isArray(b?.edges))
   ||(v.entities!==undefined&&(!Array.isArray(v.entities)||!v.entities.every(validEntity)))
   ||(v.relationships!==undefined&&(!Array.isArray(v.relationships)||!v.relationships.every(validRelationship)))
@@ -341,9 +376,42 @@ function migrateData(data){
 }
 function normalizeData(data){return migrateData(data)}
 let persistenceBlocked=false;
+let lastStored=null,unsaved=false,stale=false;
+function storageStatus(message='',pending=false){
+ const warning=$('#storage-warning');
+ if(warning){warning.hidden=!message;warning.textContent=message}
+ for(const indicator of document.querySelectorAll?.('[data-storage-status]')||[]){
+  indicator.textContent=message?'Speicher prüfen':pending?'Speichert …':'Lokal gespeichert';
+ }
+}
+function markStale(){
+ stale=true;
+ storageStatus('In einem anderen Tab wurden Daten geändert. Speichern ist hier pausiert. Sichere eigene Änderungen per Backup und lade diesen Tab neu.');
+}
+window.addEventListener?.('storage',event=>{
+ if(event.key===STORAGE_KEY||event.key===null){
+  try{if(localStorage.getItem(STORAGE_KEY)!==lastStored)markStale()}catch{markStale()}
+ }
+});
+let saveTimer=null,pendingWrites=0;
+function scheduleSave(){
+ if(stale||persistenceBlocked){unsaved=true;return}
+ clearTimeout(saveTimer);
+ if(saveTimer===null)storageStatus('',true);
+ saveTimer=setTimeout(flushSave,350);
+}
+function flushSave(){
+ if(saveTimer!==null)persist();
+}
+window.addEventListener?.('pagehide',flushSave);
+document.addEventListener?.('visibilitychange',()=>{if(document.hidden)flushSave()});
+window.addEventListener?.('beforeunload',event=>{
+ flushSave();
+ if(unsaved||pendingWrites){event.preventDefault();event.returnValue=true}
+});
 function load(){
  let raw;
- try{raw=localStorage.getItem(STORAGE_KEY)}catch(error){persistenceBlocked=true;console.warn('Lokaler Speicher konnte nicht gelesen werden',error);return defaultData()}
+ try{raw=localStorage.getItem(STORAGE_KEY);lastStored=raw}catch(error){persistenceBlocked=true;console.warn('Lokaler Speicher konnte nicht gelesen werden',error);return defaultData()}
  if(raw===null)return defaultData();
  let data;
  try{data=JSON.parse(raw)}catch(error){persistenceBlocked=true;console.warn('Lokale Daten sind kein gültiges JSON und wurden beibehalten',error);return defaultData()}
@@ -352,9 +420,37 @@ function load(){
 }
 let db=load();
 let ui={page:'dashboard',charId:db.characters[0]?.id||null,selection:{},search:{},taskFilter:'open',variables:{AZ:'',KZ:'',NAME:'',ORT:'',SUSPECT:'',DURCHSUCHUNGSZIEL:'',GEGENSTAND:'',PARAGRAPH:'',TICKETNUMMER:'',ZEUGE:'',TATORT:'',INDIZIEN:'',FAHRZEUG:'',KENNZEICHEN:'',SACHVERHALT:'',SAMMELAKTE:''},timeResult:null,boardZoom:1,boardPanX:0,boardPanY:0,pendingNodeImage:null};
-function persist(){
- if(persistenceBlocked){toast('Speichern blockiert: Unbekannte oder beschädigte vorhandene Daten wurden geschützt. Importiere ein Backup oder setze die Daten nach Prüfung bewusst zurück.',true);return false}
- try{syncLegacyEntities(db);localStorage.setItem(STORAGE_KEY,JSON.stringify(db));return true}catch(error){toast('Speichern fehlgeschlagen. Browser-Speicher prüfen oder Backup exportieren.',true);return false}
+// All writes, including imports and resets, share the same stale-snapshot check.
+async function withStorageLock(commit){
+ if(!navigator.locks?.request)throw new Error('Sicheres Speichern benötigt Web Locks. Bitte HTTPS oder localhost verwenden.');
+ pendingWrites++;
+ try{return await navigator.locks.request(STORAGE_KEY,async()=>commit())}
+ finally{pendingWrites--}
+}
+// Only call inside the exclusive lock. Re-read storage after waiting for other tabs.
+function writeSnapshot(data){
+ const serialized=JSON.stringify(data);
+ if(stale||localStorage.getItem(STORAGE_KEY)!==lastStored){
+  markStale();
+  throw new Error('Daten in anderem Tab geändert. Bitte neu laden.');
+ }
+ if(lastStored!==serialized)localStorage.setItem(STORAGE_KEY,serialized);
+ lastStored=serialized;
+ unsaved=false;
+ storageStatus();
+}
+async function persist(){
+ clearTimeout(saveTimer);saveTimer=null;
+ if(persistenceBlocked){unsaved=true;storageStatus('Speichern blockiert. Prüfe den lokalen Speicher oder importiere ein gültiges Backup.');toast('Speichern blockiert: Unbekannte oder beschädigte vorhandene Daten wurden geschützt. Importiere ein Backup oder setze die Daten nach Prüfung bewusst zurück.',true);return false}
+ try{
+  syncLegacyEntities(db);
+  await withStorageLock(()=>writeSnapshot(db));
+  return true;
+ }catch(error){
+  unsaved=true;
+  if(!stale)storageStatus(!navigator.locks?.request?error.message:'Nicht gespeichert. Prüfe den Browser-Speicher und exportiere ein Backup.');
+  return false;
+ }
 }
 function toast(message,error=false){const target=$('#toasts');const item=document.createElement('div');item.className='toast'+(error?' error':'');item.textContent=message;target.append(item);setTimeout(()=>item.remove(),3800)}
 const char = () => db.characters.find(c=>c.id===ui.charId)||db.characters[0]||null;
@@ -363,16 +459,17 @@ const scoped = name => db[name].filter(x=>x.charId===char()?.id);
 const collectionItem=(name,itemId)=>db[name].find(x=>x.id===itemId && x.charId===char()?.id);
 function entity(idValue){return db.entities.find(item=>item.id===idValue)||null}
 function entityForLegacy(collection,itemId){return db.entities.find(item=>item.fields?.legacyCollection===collection&&item.fields?.legacyId===itemId)||null}
-function entityFields(item){
+function entityFields(item,index){
  const collection=item?.fields?.legacyCollection,legacyId=item?.fields?.legacyId;
  if(collection&&legacyId&&Array.isArray(db[collection])){
-  const source=db[collection].find(record=>record.id===legacyId);
+  if(index&&!index.has(collection))index.set(collection,new Map(db[collection].map(record=>[record.id,record])));
+  const source=index?index.get(collection).get(legacyId):db[collection].find(record=>record.id===legacyId);
   if(source)return legacyFields(collection,source);
  }
  return item?.fields||{};
 }
-function entityLabel(item){
- const f=entityFields(item);
+function entityLabel(item){return labelFromFields(item,entityFields(item))}
+function labelFromFields(item,f){
  return f.title||f.name||f.subject||f.caseNumber||f.plate||f.caseId||f.vehicle||f.description||f.course||item?.type||'Datensatz';
 }
 function entityDescription(item){
@@ -423,15 +520,17 @@ function searchEntities(query,{type='',characterId=char()?.id,allCharacters=fals
  if(!terms.length)return [];
  const clean=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  const compact=value=>clean(value).replace(/[\s-]/g,'');
+ const index=new Map();
  return db.entities.map(item=>{
   if((type&&item.type!==type)||(!allCharacters&&!visibleEntity(item,characterId)))return null;
-  const fields=entityFields(item),values=[];const collect=value=>{if(typeof value==='string'||typeof value==='number')values.push(String(value));else if(Array.isArray(value))value.forEach(collect)};Object.values(fields).forEach(collect);
+  const fields=entityFields(item,index),values=[];const collect=value=>{if(typeof value==='string'||typeof value==='number')values.push(String(value));else if(Array.isArray(value))value.forEach(collect)};Object.values(fields).forEach(collect);
   const text=values.join(' '),normalized=clean(text),flat=compact(text);
   if(!terms.every(term=>normalized.includes(term)||flat.includes(compact(term))))return null;
+  const label=clean(labelFromFields(item,fields));
   let score=0;
   for(const term of terms){
-   if(clean(entityLabel(item)).startsWith(term))score+=8;
-   else if(clean(entityLabel(item)).includes(term))score+=5;
+   if(label.startsWith(term))score+=8;
+   else if(label.includes(term))score+=5;
    else if(flat.includes(compact(term)))score+=3;
    else score++;
   }
@@ -487,7 +586,7 @@ function changeImageZoom(amount){
 function copyText(txt){if(navigator.clipboard?.writeText&&location.protocol!=='file:'){navigator.clipboard.writeText(txt).then(()=>toast('In Zwischenablage kopiert.')).catch(()=>fallbackCopy(txt));}else fallbackCopy(txt)}
 function fallbackCopy(text){const t=document.createElement('textarea');t.value=text;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{if(!document.execCommand('copy'))throw Error('Kopieren nicht unterstützt');toast('In Zwischenablage kopiert.')}catch(e){toast('Kopieren nicht möglich – bitte HTTPS verwenden.',true)}t.remove()}
 function download(filename,text,type='text/plain'){const blob=new Blob([text],{type});const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=filename;document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-function dataField(collection,name,value,itemId){let it=collectionItem(collection,itemId);if(!it)return;it[name]=value;if(collection==='notes')it.updatedAt=new Date().toISOString();persist()}
+function dataField(collection,name,value,itemId){let it=collectionItem(collection,itemId);if(!it)return;it[name]=value;if(collection==='notes')it.updatedAt=new Date().toISOString();scheduleSave()}
 function status(priority){return priority==='critical'?'<span class="badge badge-red">Kritisch</span>':priority==='high'?'<span class="badge badge-red">Hoch</span>':priority==='low'?'<span class="badge">Niedrig</span>':'<span class="badge badge-amber">Normal</span>'}
 function val(f,key){return String(new FormData(f).get(key)||'').trim()}
 function headlinePanel(text,right=''){return `<div class="panel-head"><h2>${text}</h2>${right}</div>`}
@@ -495,13 +594,21 @@ function listPane(name,items,labelFn,subtitleFn,addText,createForm,searchKey){le
 function renderDateTimeMeta(v){return formatDate(v,true)}
 function badge(text,kind=''){return `<span class="badge ${kind?'badge-'+kind:''}">${esc(text)}</span>`}
 
-function replaceData(data){
+async function replaceData(data){
  if(!validImport(data))throw new Error('Datenformat oder Speicherversion ist ungültig.');
- const normalized=normalizeData(data);
- for(const key of Object.keys(db))delete db[key];
- Object.assign(db,normalized);
- persistenceBlocked=false;
- return db;
+ const normalized=normalizeData(JSON.parse(JSON.stringify(data)));
+ if(!validImport(normalized))throw new Error('Backup enthält inkonsistente Daten.');
+ // Do not touch the live object until the browser has accepted the replacement.
+ const before=JSON.stringify(db);
+ return withStorageLock(()=>{
+  if(JSON.stringify(db)!==before)throw new Error('Daten wurden inzwischen geändert. Bitte erneut versuchen.');
+  writeSnapshot(normalized);
+  clearTimeout(saveTimer);saveTimer=null;
+  for(const key of Object.keys(db))delete db[key];
+  Object.assign(db,normalized);
+  persistenceBlocked=false;
+  return db;
+ });
 }
-return {CATEGORIES,TITLES,ROLE_PRESETS,roleTools,ICONS,ico,$,esc,id,today,datetimeLocal,formatDate,fmtMoney,empty,field,textareaField,btn,head,uid,THEME_PRESETS,hexToRgb,rgbToHex,mixColors,applyTheme,compressImage,defaultSnippetsForChar,defaultData,SCHEMA_VERSION,ENTITY_TYPES,REQUIRED_COLLECTIONS,OPTIONAL_COLLECTIONS,validImport,normalizeData,load,db,ui,persist,toast,char,toolVisible,scoped,collectionItem,entity,entityForLegacy,entityFields,entityLabel,entityDescription,visibleEntity,createEntity,updateEntity,linkEntities,unlinkRelationship,relatedEntities,searchEntities,sel,layoutBoardImages,openImageViewer,updateImageViewer,changeImageZoom,copyText,fallbackCopy,download,dataField,status,val,headlinePanel,listPane,renderDateTimeMeta,badge,replaceData};
+return {CATEGORIES,TITLES,ROLE_PRESETS,roleTools,ICONS,ico,$,esc,id,today,datetimeLocal,formatDate,fmtMoney,empty,field,textareaField,btn,head,uid,THEME_PRESETS,toggleNight,hexToRgb,rgbToHex,mixColors,applyTheme,compressImage,defaultSnippetsForChar,defaultData,SCHEMA_VERSION,ENTITY_TYPES,REQUIRED_COLLECTIONS,OPTIONAL_COLLECTIONS,validImport,normalizeData,load,db,ui,persist,scheduleSave,flushSave,toast,char,toolVisible,scoped,collectionItem,entity,entityForLegacy,entityFields,entityLabel,entityDescription,visibleEntity,createEntity,updateEntity,linkEntities,unlinkRelationship,relatedEntities,searchEntities,sel,layoutBoardImages,openImageViewer,updateImageViewer,changeImageZoom,copyText,fallbackCopy,download,dataField,status,val,headlinePanel,listPane,renderDateTimeMeta,badge,replaceData};
 })();

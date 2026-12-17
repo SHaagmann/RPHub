@@ -12,8 +12,8 @@ function app(initialData) {
  if(initialData)storage['rp-desk-data-v1']=typeof initialData==='string'?initialData:JSON.stringify(initialData);
  function element(selector) {
   if(!elements[selector])elements[selector]={
-   innerHTML:'',textContent:'',value:'',dataset:{},style:{setProperty(){}},
-   classList:{add(){},remove(){}},addEventListener(type,fn){this[type]=fn},
+   innerHTML:'',textContent:'',value:'',dataset:{},style:{setProperty(){},getPropertyValue(){return String()}},
+   classList:{add(){},remove(){},toggle(){}},addEventListener(type,fn){this[type]=fn},
    append(){},remove(){},click(){},querySelector(selector){return element(selector)},setAttribute(){},focus(){},showModal(){this.open=true},close(){this.open=false}
   };
   return elements[selector];
@@ -28,7 +28,7 @@ function app(initialData) {
  const context = vm.createContext({
   window,document,localStorage:{getItem:key=>storage[key]||null,setItem:(key,value)=>{storage[key]=value}},
   FormData:class {constructor(form){this.values=form.values} get(key){return this.values[key]??null} has(key){return Object.prototype.hasOwnProperty.call(this.values,key)}},
-  confirm:()=>true,console:{warn(){}},setTimeout(){},navigator:{},location:{protocol:'file:'},Intl,Date,Math,JSON,Number,String,Set,Map,Blob:globalThis.Blob,
+  confirm:()=>true,console:{warn(){}},setTimeout(){},clearTimeout(){},navigator:{locks:{request:(_,commit)=>commit()}},location:{protocol:'file:'},Intl,Date,Math,JSON,Number,String,Set,Map,Blob:globalThis.Blob,
   URL:{createObjectURL(blob){downloads.push(blob);return`blob:test-${downloads.length}`},revokeObjectURL(){}}
  });
  for(const file of ['js/core.js','js/pages/dashboard.js','js/pages/changelog.js','js/pages/investigations.js','js/pages/workspace.js','js/pages/leisure.js','js/pages/records.js','js/pages/map-engine.js','js/pages/map.js','app.js']) {
@@ -40,7 +40,7 @@ function app(initialData) {
  }
  function click(selector,dataset) {
   const target={dataset,closest(query){return query===selector?this:null}};
-  listeners.click({target});
+  return listeners.click({target});
  }
  function change(id,value) {
   listeners.change({target:{id,value,matches:()=>false}});
@@ -105,7 +105,7 @@ test('Patientenliste speichert Geburtstage und ist nach Charakter getrennt',()=>
 test('Changelog ist ohne Charakter erreichbar und zeigt die aktuelle Version',()=>{
  const a=app();
  assert.match(a.elements['#navigation'].innerHTML,/data-nav="changelog"/);
- assert.equal(a.elements['#app-version'].textContent,'v2.3');
+ assert.equal(a.elements['#app-version'].textContent,'v2.5');
  a.click('[data-nav]',{nav:'changelog'});
  assert.match(a.elements['#content'].innerHTML,/Version 2\.1/);
  assert.match(a.elements['#content'].innerHTML,/Version 2\.0/);
@@ -365,15 +365,15 @@ test('Schema-Migration ergänzt die Architekturversion idempotent und erhält al
  assert.equal(reloaded.rp.db.notes.length,1);
 });
 
-test('Ungültige oder unbekannte gespeicherte Daten werden beim Start nicht überschrieben',()=>{
+test('Ungültige oder unbekannte gespeicherte Daten werden beim Start nicht überschrieben',async()=>{
  const raw=JSON.stringify({version:99,characters:[{id:'char-1',name:'A'}]});
  const a=app(raw);
  assert.equal(a.storage['rp-desk-data-v1'],raw);
- assert.equal(a.rp.persist(),false);
+ assert.equal(await a.rp.persist(),false);
  assert.equal(a.storage['rp-desk-data-v1'],raw);
 
- a.rp.replaceData(a.rp.defaultData());
- assert.equal(a.rp.persist(),true);
+ await a.rp.replaceData(a.rp.defaultData());
+ assert.equal(await a.rp.persist(),true);
  assert.equal(JSON.parse(a.storage['rp-desk-data-v1']).schemaVersion,4);
 });
 
@@ -409,7 +409,7 @@ test('Backup-Import ersetzt den Datenstand und Charakterlöschung entfernt nur e
  const input=a.elements['#backup-import'];
  input.files=[{text:async()=>backup}];
  await input.change({target:input});
- a.click('[data-action]',{action:'confirm-import-replace'});
+ await a.click('[data-action]',{action:'confirm-import-replace'});
  assert.equal(a.rp.char().id,first);
  assert.equal(a.rp.db.inventory[0].name,'Reifen');
  assert.equal(a.rp.db.finances[0].description,'Kauf');
@@ -544,7 +544,7 @@ test('Backup-Vorschau kann Daten zusammenführen, ohne vorhandene Charaktere ode
  const input=a.elements['#backup-import'];
  input.files=[{text:async()=>JSON.stringify(incoming)}];
  await input.change({target:input});
- a.click('[data-action]',{action:'confirm-import-merge'});
+ await a.click('[data-action]',{action:'confirm-import-merge'});
  assert.deepEqual(a.rp.db.characters.map(item=>item.name).sort(),['Bestehend','Importiert']);
  assert.deepEqual(a.rp.db.notes.map(item=>item.title).sort(),['Importnotiz','Vorhanden']);
  assert.equal(a.rp.validImport(JSON.parse(a.storage['rp-desk-data-v1'])),true);

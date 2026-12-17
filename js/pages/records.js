@@ -40,7 +40,7 @@ function linksPanel(item){
 function pickEntity(type){return db.entities.find(item=>item.type===type&&visibleEntity(item))||null}
 function pageCases(){
  const cases=db.entities.filter(item=>item.type==='case'&&visibleEntity(item)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
- const selected=entity(ui.selection.case)||cases[0]||null;
+ const selected=cases.find(entry=>entry.id===ui.selection.case)||cases[0]||null;
  if(selected)ui.selection.case=selected.id;
  const f=selected?.fields||{};
  const openTasks=selected?relatedEntities(selected.id).filter(item=>item.entity.type==='task'&&!window.RPDesk.entityFields(item.entity).done):[];
@@ -59,7 +59,7 @@ function pageCases(){
 function pageDirectory(){
  const filter=ui.directoryFilter||'';
  const items=db.entities.filter(item=>['person','vehicle','organization'].includes(item.type)&&visibleEntity(item)&&(!filter||item.type===filter)).sort((a,b)=>entityLabel(a).localeCompare(entityLabel(b),'de'));
- const selected=entity(ui.selection.directory)||items[0]||null;if(selected)ui.selection.directory=selected.id;
+ const selected=items.find(entry=>entry.id===ui.selection.directory)||items[0]||null;if(selected)ui.selection.directory=selected.id;
  const f=selected?.fields||{};
  return `${head('Personen, Fahrzeuge & Gruppierungen','Zentrale, charakterbezogene Datensätze mit Aliasnamen, Kennzeichen und bidirektionalen Verknüpfungen.')}
  <div class="list-detail"><section class="panel list-pane"><div class="panel-head"><h2>Datensatzübersicht</h2><select class="control" data-directory-filter><option value="">Alle Typen</option>${options(['person','vehicle','organization'],filter)}</select></div><input class="search-field" type="search" data-directory-search placeholder="Einträge suchen …" value="${esc(ui.directorySearch||'')}"><div class="entry-list">${items.filter(item=>!ui.directorySearch||JSON.stringify(item.fields).toLowerCase().includes(ui.directorySearch.toLowerCase())).map(item=>`<button class="entry ${selected?.id===item.id?'selected':''}" data-select-entity="directory" data-id="${esc(item.id)}"><strong>${esc(entityLabel(item))}</strong><small>${esc(typeNames[item.type])}${item.fields.plate?` · ${esc(item.fields.plate)}`:''}</small></button>`).join('')||empty('Noch keine passenden Datensätze.')}</div>
@@ -77,7 +77,7 @@ function deadlineState(item,now=Date.now()){
 }
 function pageDeadlines(){
  const items=db.entities.filter(item=>item.type==='deadline'&&visibleEntity(item)).sort((a,b)=>Date.parse(a.fields.dueAt||'')-Date.parse(b.fields.dueAt||''));
- const selected=entity(ui.selection.deadline)||items[0]||null;if(selected)ui.selection.deadline=selected.id;
+ const selected=items.find(entry=>entry.id===ui.selection.deadline)||items[0]||null;if(selected)ui.selection.deadline=selected.id;
  const filter=ui.deadlineFilter||'',visible=items.filter(item=>!filter||deadlineState(item)===filter);
  const f=selected?.fields||{};
  const now=new Date(),counts=[
@@ -108,7 +108,7 @@ function pageMap(){
   if(ui.mapGroupId&&!relatedEntities(item.id).some(link=>link.entity.id===ui.mapGroupId))return false;
   return true;
  });
- const selected=entity(ui.selection.location)||visible[0]||null;if(selected)ui.selection.location=selected.id;
+ const selected=visible.find(entry=>entry.id===ui.selection.location)||visible[0]||null;if(selected)ui.selection.location=selected.id;
  const f=selected?.fields||{},editing=ui.mapEditing&&selected?.id===ui.mapEditing?selected:null;
  return `${head('RP-Karte','Lokale RP-Orte mit normalisierten Markerpositionen. Die beigefügte Karte ist eine austauschbare Platzhaltergrafik, keine GPS-Karte.')}
  <div class="map-toolbar panel panel-pad"><div class="field"><label>Kategorie</label><select class="control" data-map-category><option value="">Alle Kategorien</option>${options(locationTypes,category)}</select></div><div class="field"><label>Gruppierung</label><select class="control" data-map-group><option value="">Alle Gruppierungen</option>${organizations.map(item=>`<option value="${esc(item.id)}" ${item.id===ui.mapGroupId?'selected':''}>${esc(entityLabel(item))}</option>`).join('')}</select></div><div class="field"><label>Ab Datum</label><input class="control" type="date" data-map-date-from value="${esc(ui.mapDateFrom||'')}"></div><div class="field"><label>Bis Datum</label><input class="control" type="date" data-map-date-to value="${esc(ui.mapDateTo||'')}"></div><div class="field"><label>Suche</label><input class="search-field" data-map-search value="${esc(ui.mapSearch||'')}" placeholder="Marker suchen …"></div><div class="field"><label>Zoom</label><input type="range" min="1" max="3" step="0.1" value="${ui.mapZoom||1}" data-map-zoom aria-label="Kartenzoom"></div><button class="button ${ui.mapAddMode?'':'button-quiet'}" data-action="map-add-mode">${ui.mapAddMode?'Karte anklicken: Position setzen':'Marker hinzufügen'}</button></div>
